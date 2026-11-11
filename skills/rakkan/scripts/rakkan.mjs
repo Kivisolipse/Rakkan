@@ -3,7 +3,7 @@
 
 // cli/rakkan.ts
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve as resolve2 } from "node:path";
 
 // src/core/inline.ts
 var CRITIC_OPENERS = { "==": "highlight", "~~": "sub", "++": "add", "--": "del" };
@@ -240,10 +240,9 @@ function scanInline(text, opts) {
       } else i += 2;
       continue;
     }
-    const outer = pending.length ? pending[pending.length - 1] : void 0;
-    if (c === "{" && (!outer || pending.length === 1 && outer.c.type === "highlight")) {
+    if (c === "{" && !pending.length) {
       const opener = text.slice(i + 1, i + 3);
-      if (opener === ">>" && !outer) {
+      if (opener === ">>") {
         const close = find("<<}", i + 3);
         if (close < 0) {
           out.unclosedComments.push({ from: i, to: i + 3 });
@@ -256,10 +255,10 @@ function scanInline(text, opts) {
         continue;
       }
       const type = CRITIC_OPENERS[opener];
-      if (type && !(outer && type === "highlight")) {
+      if (type) {
         const mid = type === "sub" ? find("~>", i + 3) : i + 3;
         const close = mid < 0 ? -1 : find(`${opener}}`, type === "sub" ? mid + 2 : i + 3);
-        if (close >= 0 && (!outer || close + 3 <= outer.at[0])) {
+        if (close >= 0) {
           const k = { type, from: i, to: close + 3 };
           if (type === "highlight") k.text = { from: i + 3, to: close };
           else if (type === "sub") {
@@ -364,7 +363,6 @@ function scanInline(text, opts) {
   }
   for (const p of pending) undo(p);
   if (undone.size) out.skips = out.skips.filter((s) => !undone.has(s));
-  out.critics.sort((a, b) => a.from - b.from);
   return out;
 }
 function isActive(ctx, type) {
@@ -2406,7 +2404,7 @@ function* walk(path) {
 }
 var vaults = /* @__PURE__ */ new Map();
 function vaultOf(file) {
-  for (let dir = dirname(resolve(file)); ; dir = dirname(dir)) {
+  for (let dir = dirname(resolve2(file)); ; dir = dirname(dir)) {
     if (existsSync(join(dir, ".obsidian"))) {
       let vault = vaults.get(dir);
       if (!vault) vaults.set(dir, vault = loadVault(dir));

@@ -80,7 +80,11 @@ export interface Thread {
   messages: Message[];
   /** The agents it is with: whom the person last called, or the agent that last spoke. */
   to: string[];
-  status: ThreadStatus;
+  /**
+   * From the last message of the talk (§1.4). Null for a thread of records only, with no talk: it stays out
+   * of the inbox and shows only in the history.
+   */
+  status: ThreadStatus | null;
 }
 
 /** The note's own definitions over the author book's (SPEC §4.3). */
@@ -122,6 +126,8 @@ function callsIn(text: string, agents: string[]): string[] {
 }
 
 const SENTENCE_END = "。！？.!?";
+/** Closing quotes and brackets: after a sentence end, they belong to the sentence before (there, `"` can only close). */
+const CLOSERS = "」』”’)）】\"";
 
 /** Suggestions in `[from, to)` read as the text they would replace; delimiters, highlights and messages left out. */
 function originalOf(text: string, from: number, to: number, critics: Critic[]): { text: string; map: number[] } {
@@ -207,14 +213,18 @@ export function threadsOf(r: ParseResult, book: Record<string, Author> = {}): Th
       const orig = originalOf(r.text, start, first.from, lineCritics);
       let end = orig.text.length;
       while (end > 0 && /\s/.test(orig.text[end - 1])) end--;
-      // `。！？` end a sentence anywhere; `.!?` only before a space, so a URL or 3.14 does not.
-      const ends = (k: number) => {
+      // A sentence starts after a sentence end and the closing quotes and brackets right after it, which are
+      // the sentence's own. `。！？` end a sentence anywhere; `.!?` only before a space, so a URL or 3.14 does not.
+      const starts = (s: number) => {
+        let k = s - 1;
+        while (k >= 0 && CLOSERS.includes(orig.text[k])) k--;
+        if (k < 0) return false;
         const ch = orig.text[k];
-        return "。！？".includes(ch) || (".!?".includes(ch) && (k + 1 >= end || /\s/.test(orig.text[k + 1])));
+        return "。！？".includes(ch) || (".!?".includes(ch) && (s >= end || /\s/.test(orig.text[s])));
       };
       let s = end;
-      while (s > 0 && SENTENCE_END.includes(orig.text[s - 1])) s--;
-      while (s > 0 && !ends(s - 1)) s--;
+      while (s > 0 && (SENTENCE_END.includes(orig.text[s - 1]) || CLOSERS.includes(orig.text[s - 1]))) s--;
+      while (s > 0 && !starts(s)) s--;
       while (s < end && /\s/.test(orig.text[s])) s++;
       const from = s < end ? orig.map[s] : first.from;
       const to = s < end ? orig.map[end - 1] + 1 : first.from;
@@ -239,7 +249,7 @@ export function threadsOf(r: ParseResult, book: Record<string, Author> = {}): Th
       else if (m.calls.length) to = m.calls;
     }
     const last = talk[talk.length - 1];
-    const status: ThreadStatus = !last || (!last.agent && !to.length) ? "note" : last.agent ? "replied" : last.text === "✓" ? "done" : "waiting";
+    const status: ThreadStatus | null = !last ? null : last.agent ? "replied" : !to.length ? "note" : last.text === "✓" ? "done" : "waiting";
 
     out.push({
       id: "",
@@ -321,25 +331,47 @@ export interface TextEdit {
  * The edits that accept or reject suggestions in a parsed note, in order and not overlapping, to be made
  * as one change (one undo step). Accepting keeps the new text, marks and all; rejecting puts back the old.
  */
-export function resolveEdits(r: ParseResult, accept: boolean, opts: ResolveOptions = {}): TextEdit[] {
+/**
+ * A record that could not be written, and why: its words hold `<<}`, which would end the message early
+ * (closer), or a line break, which CriticMarkup can't hold (line-break). The suggestion is resolved all
+ * the same; the caller says so (a Notice in the plugin, the reply in MCP), never leaves it out silently.
+ */
+export interface Unrecorded {
+  suggestion: Suggestion;
+  reason: "closer" | "line-break";
+}
+
+export interface Resolved {
+  edits: TextEdit[];
+  unrecorded: Unrecorded[];
+}
+
+export function resolveEdits(r: ParseResult, accept: boolean, opts: ResolveOptions = {}): Resolved {
   const which = opts.which ?? (() => true);
   const history = opts.history ?? true;
   const threads = history ? threadsOf(r) : [];
   const edits: TextEdit[] = [];
+  const unrecorded: Unrecorded[] = [];
   for (const s of suggestionsOf(r)) {
     if (!which(s)) continue;
     edits.push({ from: s.from, to: s.to, insert: accept ? s.new : s.old });
     if (!history) continue;
     const words = accept ? s.old : stripMarkers(parse(s.new)).text;
-    // A record that would end its own message early, or run over a line, is left out.
-    if (words.includes("<<}") || /[\r\n]/.test(words)) continue;
+    if (words.includes("<<}")) {
+      unrecorded.push({ suggestion: s, reason: "closer" });
+      continue;
+    }
+    if (/[\r\n]/.test(words)) {
+      unrecorded.push({ suggestion: s, reason: "line-break" });
+      continue;
+    }
     const record = `{>>${accept ? "was" : "rejected"}: ${words}<<}`;
     const t = threads.find((x) => x.line === s.line && x.anchor.from <= s.from && s.to <= x.anchor.to);
     const at = t ? t.range.to : s.to;
     edits.push({ from: at, to: at, insert: record });
   }
   // Records go after the text they follow; a thread's records keep the order of their suggestions.
-  return edits.map((e, k) => ({ e, k })).sort((a, b) => a.e.from - b.e.from || a.k - b.k).map((x) => x.e);
+  return { edits: edits.map((e, k) => ({ e, k })).sort((a, b) => a.e.from - b.e.from || a.k - b.k).map((x) => x.e), unrecorded };
 }
 
 /** Make edits from resolveEdits (or any in order, not overlapping). */
@@ -353,9 +385,15 @@ export function applyEdits(text: string, edits: TextEdit[]): string {
   return out + text.slice(at);
 }
 
-/** `text` with suggestions accepted or rejected (see resolveEdits). */
+/** `text` with suggestions accepted or rejected, and the records that could not be written (see resolveEdits). */
+export function resolve(text: string, accept: boolean, opts: ResolveOptions = {}): { text: string; unrecorded: Unrecorded[] } {
+  const { edits, unrecorded } = resolveEdits(parse(text), accept, opts);
+  return { text: applyEdits(text, edits), unrecorded };
+}
+
+/** resolve, the text only: for callers that keep no record or report none. */
 export function resolveSuggestions(text: string, accept: boolean, opts: ResolveOptions = {}): string {
-  return applyEdits(text, resolveEdits(parse(text), accept, opts));
+  return resolve(text, accept, opts).text;
 }
 
 /**
@@ -369,6 +407,14 @@ export function stripThreads(text: string): string {
   return critics.length ? originalOf(text, 0, text.length, critics).text : text;
 }
 
+/**
+ * Why a change could not be written as suggestions:
+ * - multiline: it adds or removes a line break in words a person wrote (CriticMarkup opens and closes on one line);
+ * - unwritable: it falls where CriticMarkup can't be read (code, a link's address…);
+ * - unmarked: signing it directly leaves part of it out (signRevision's `rejected`).
+ */
+export type SuggestFailure = "multiline" | "unwritable" | "unmarked";
+
 export type Suggested =
   | {
       ok: true;
@@ -376,40 +422,42 @@ export type Suggested =
       text: string;
       /** The note once they are all accepted: what signing the change directly writes. */
       accepted: string;
+      /**
+       * The note once they are all rejected: the original, but for the highlights the change touched, whose
+       * `{==` `==}` are gone (the suggestion marks the place now), and changes over a line break in AI text,
+       * which are made directly.
+       */
+      rejected: string;
       /** How many suggestions were written. */
       count: number;
+      /** How many changes were made directly: over a line break, in AI text only. */
+      direct: number;
+      /** How many highlights lost their delimiters. */
+      unhighlighted: number;
       signed: Signed;
     }
-  | {
-      ok: false;
-      /** multiline: a change runs over a line break; unwritable: it falls where CriticMarkup can't be read (code, a link…). */
-      reason: "multiline" | "unwritable";
-      signed: Signed;
-    };
+  | { ok: false; reason: SuggestFailure; signed: Signed };
+
+interface Aligned {
+  /** For each character, its partner on the other side, or -1 where it changed. */
+  pairO: Int32Array;
+  pairS: Int32Array;
+}
 
 /**
- * Write what `revised` changed in `original` as suggestions by the model `key` (§2): each changed stretch
- * becomes `{~~old~>new~~}`, `{++new++}` or `{--old--}`, the new text marked as signRevision marks it, the
- * words that were kept left outside. Accepting them all gives signRevision's text, rejecting them all gives
- * `original` back, character for character.
+ * signRevision's own diff between `O` and `S` (character by character in CJK, word by word in Latin text),
+ * widened so that no stretch splits a span or quote with its markers and cite, a message or suggestion
+ * already there, or a highlight's delimiters: one a change touches goes into the stretch whole, on both sides.
  */
-export function suggestRevision(original: string, revised: string, key?: string): Suggested {
-  const signed = signRevision(original, revised, key);
-  const O = original;
-  const S = signed.text;
-  // signRevision's own diff, character by character in CJK and word by word in Latin text.
-  const from = carry(O, "H".repeat(O.length), S).from;
+function align(O: string, S: string): Aligned {
   const pairO = new Int32Array(O.length).fill(-1);
   const pairS = new Int32Array(S.length).fill(-1);
-  from.forEach((i, j) => {
+  carry(O, "H".repeat(O.length), S).from.forEach((i, j) => {
     if (i >= 0) {
       pairO[i] = j;
       pairS[j] = i;
     }
   });
-
-  // A stretch never splits a span or quote (with its markers and cite), a message or a suggestion already
-  // there, nor a highlight's delimiters: one the change touches goes into the stretch whole, on both sides.
   const atoms = (r: ParseResult): Range[] => [
     ...r.spans.map((x) => ({ from: x.from, to: x.to })),
     ...criticsOf(r).flatMap((c) =>
@@ -423,13 +471,6 @@ export function suggestRevision(original: string, revised: string, key?: string)
   ];
   const atomsO = atoms(parse(O));
   const atomsS = atoms(parse(S));
-  const touched = (a: Range, self: Int32Array) => {
-    for (let k = a.from; k < a.to; k++) {
-      if (self[k] < 0) return true;
-      if (k > a.from && self[k - 1] >= 0 && self[k] !== self[k - 1] + 1) return true;
-    }
-    return false;
-  };
   const release = (a: Range, self: Int32Array, other: Int32Array) => {
     let any = false;
     for (let k = a.from; k < a.to; k++) {
@@ -445,14 +486,26 @@ export function suggestRevision(original: string, revised: string, key?: string)
     for (const a of atomsO) if (touched(a, pairO) && release(a, pairO, pairS)) again = true;
     for (const a of atomsS) if (touched(a, pairS) && release(a, pairS, pairO)) again = true;
   }
+  return { pairO, pairS };
+}
 
-  let text = "";
-  const written: Array<{ from: number; to: number }> = [];
+/** Whether a change falls in `a`: a character of it changed, or something went in between two of them. */
+function touched(a: Range, self: Int32Array): boolean {
+  for (let k = a.from; k < a.to; k++) {
+    if (self[k] < 0) return true;
+    if (k > a.from && self[k - 1] >= 0 && self[k] !== self[k - 1] + 1) return true;
+  }
+  return false;
+}
+
+/** The changed stretches, in order: `O[i, i2)` became `S[j, j2)`. */
+function stretches(O: string, S: string, { pairO, pairS }: Aligned): Array<{ i: number; i2: number; j: number; j2: number }> {
+  const out: Array<{ i: number; i2: number; j: number; j2: number }> = [];
   let i = 0;
   let j = 0;
   while (i < O.length || j < S.length) {
     if (i < O.length && j < S.length && pairO[i] === j) {
-      text += O[i++];
+      i++;
       j++;
       continue;
     }
@@ -460,15 +513,105 @@ export function suggestRevision(original: string, revised: string, key?: string)
     while (i2 < O.length && pairO[i2] < 0) i2++;
     let j2 = j;
     while (j2 < S.length && pairS[j2] < 0) j2++;
-    const old = O.slice(i, i2);
-    const neu = S.slice(j, j2);
-    if (/[\r\n]/.test(old + neu)) return { ok: false, reason: "multiline", signed };
-    const piece = !old ? `{++${neu}++}` : !neu ? `{--${old}--}` : `{~~${old}~>${neu}~~}`;
-    written.push({ from: text.length, to: text.length + piece.length });
-    text += piece;
+    out.push({ i, i2, j, j2 });
     i = i2;
     j = j2;
   }
+  return out;
+}
+
+/** Whether the words around `[from, to)` of a parsed note are all an AI's: those in it, or, with none, those next to it. */
+function aiOnly(r: ParseResult, from: number, to: number): boolean {
+  const visible = (pos: number) => {
+    const s = r.segments[indexAt(r.segments, pos)];
+    return s && s.role === "text" && !/\s/.test(r.text[pos]) ? s : undefined;
+  };
+  let seen = false;
+  for (let pos = from; pos < to; pos++) {
+    const s = visible(pos);
+    if (!s) continue;
+    if (s.attr.kind !== "ai") return false;
+    seen = true;
+  }
+  if (seen) return true;
+  let before = from - 1;
+  while (before >= 0 && !visible(before)) before--;
+  let after = to;
+  while (after < r.text.length && !visible(after)) after++;
+  const sides = [before >= 0 ? visible(before) : undefined, after < r.text.length ? visible(after) : undefined].filter((s) => s);
+  return sides.length > 0 && sides.every((s) => s!.attr.kind === "ai");
+}
+
+/** `text` without the characters of `drop` (sorted, apart). */
+function without(text: string, drop: Range[]): string {
+  let out = "";
+  let at = 0;
+  for (const d of drop) {
+    out += text.slice(at, d.from);
+    at = d.to;
+  }
+  return out + text.slice(at);
+}
+
+/**
+ * Write what `revised` changed in `original` as suggestions by the model `key` (§2): each changed stretch
+ * becomes `{~~old~>new~~}`, `{++new++}` or `{--old--}`, the new text marked as signRevision marks it, the
+ * words that were kept left outside. Accepting them all gives what signing the change directly writes;
+ * rejecting them all gives the original back (see `rejected`). Nothing nests: a highlight the change touches
+ * loses its `{==` `==}`. A change that adds or removes a line break can't be a suggestion: in AI text it is
+ * made directly, in words a person wrote it is refused.
+ */
+export function suggestRevision(original: string, revised: string, key?: string): Suggested {
+  // Highlights the change touches: their delimiters go, from the original and from the revision alike.
+  let O = original;
+  let rev = revised;
+  const first = signRevision(O, rev, key);
+  const al0 = align(O, first.text);
+  const drop = criticsOf(parse(O))
+    .filter((c) => c.type === "highlight" && touched({ from: c.text!.from - 1, to: c.text!.to + 1 }, al0.pairO))
+    .flatMap((c) => [
+      { from: c.from, to: c.text!.from },
+      { from: c.text!.to, to: c.to },
+    ]);
+  if (drop.length) {
+    // Through the alignment, which keeps a message whole: a plain diff could pair a message's `{` with a
+    // highlight's. Then signed again from what the revision shows, so the marks come out as signing writes them.
+    const inDrop = (i: number) => drop.some((d) => i >= d.from && i < d.to);
+    let raw = "";
+    for (let j = 0; j < first.text.length; j++) if (!(al0.pairS[j] >= 0 && inDrop(al0.pairS[j]))) raw += first.text[j];
+    rev = stripMarkers(parse(raw)).text;
+    O = without(O, drop);
+  }
+
+  const signed = drop.length ? signRevision(O, rev, key) : first;
+  if (signed.rejected.length) return { ok: false, reason: "unmarked", signed };
+  const S = signed.text;
+  const before = parse(O);
+  let text = "";
+  let rejected = "";
+  let direct = 0;
+  const written: Array<{ from: number; to: number }> = [];
+  let at = 0;
+  for (const { i, i2, j, j2 } of stretches(O, S, align(O, S))) {
+    text += O.slice(at, i);
+    rejected += O.slice(at, i);
+    at = i2;
+    const old = O.slice(i, i2);
+    const neu = S.slice(j, j2);
+    if (/[\r\n]/.test(old + neu)) {
+      if (!aiOnly(before, i, i2)) return { ok: false, reason: "multiline", signed };
+      text += neu;
+      rejected += neu;
+      direct++;
+      continue;
+    }
+    const piece = !old ? `{++${neu}++}` : !neu ? `{--${old}--}` : `{~~${old}~>${neu}~~}`;
+    written.push({ from: text.length, to: text.length + piece.length });
+    text += piece;
+    rejected += old;
+  }
+  text += O.slice(at);
+  rejected += O.slice(at);
 
   // Each must read back as written, and nothing else may: otherwise it is not written at all.
   const found = suggestionsOf(parse(text));
@@ -477,10 +620,10 @@ export function suggestRevision(original: string, revised: string, key?: string)
   if (
     found.filter(mine).length !== written.length ||
     resolveSuggestions(text, true, { which: mine, history: false }) !== S ||
-    resolveSuggestions(text, false, { which: mine, history: false }) !== O
+    resolveSuggestions(text, false, { which: mine, history: false }) !== rejected
   )
     return { ok: false, reason: "unwritable", signed };
-  return { ok: true, text, accepted: S, count: written.length, signed };
+  return { ok: true, text, accepted: S, rejected, count: written.length, direct, unhighlighted: drop.length / 2, signed };
 }
 
 // ── SHA-1 ───────────────────────────────────────────────────────────────

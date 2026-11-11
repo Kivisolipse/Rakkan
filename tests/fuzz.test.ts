@@ -816,7 +816,7 @@ const sig = (xs: ReturnType<typeof visibleAuthors>) => xs.map((x) => (/\s/.test(
 // ── P7: suggestions ───────────────────────────────────────────────────────
 
 describe("P7 suggestions", () => {
-  const stats = { written: 0, multiline: 0, unwritable: 0 };
+  const stats = { written: 0, direct: 0, unhighlighted: 0, multiline: 0, unwritable: 0, unmarked: 0 };
   it(
     "accept to what signing writes, reject to the original, and read as the original once threads are stripped",
     async () => {
@@ -835,14 +835,19 @@ describe("P7 suggestions", () => {
             return;
           }
           stats.written++;
-          expect(s.accepted).toBe(signRevision(o, rev, MODEL).text);
+          if (s.direct) stats.direct++;
+          if (s.unhighlighted) stats.unhighlighted++;
+          // Without a highlight to drop, accepting gives what signing directly writes; without a direct change
+          // over a line break in AI text, rejecting gives the original.
+          if (!s.unhighlighted) expect(s.accepted).toBe(signRevision(o, rev, MODEL).text);
+          if (!s.unhighlighted && !s.direct) expect(s.rejected).toBe(o);
           // suggestRevision checks its own; resolving them all is the same when the note had none. (Not one with
           // a `{` at all: an edit can turn a fence line into prose, where its `{++…++}` is a suggestion.)
           if (o.includes("{")) return;
           expect(resolveSuggestions(s.text, true, { history: false })).toBe(s.accepted);
-          expect(resolveSuggestions(s.text, false, { history: false })).toBe(o);
+          expect(resolveSuggestions(s.text, false, { history: false })).toBe(s.rejected);
           // And it reads, for others, as it did before the suggestions.
-          expect(stripThreads(s.text)).toBe(o);
+          expect(stripThreads(s.text)).toBe(s.rejected);
         }),
         A.params(),
       );

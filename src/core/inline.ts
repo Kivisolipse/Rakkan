@@ -252,9 +252,9 @@ export function scanInline(text: string, opts: ScanOptions): InlineScan {
   };
   const n = text.length;
   let i = 0;
-  // CriticMarkup constructs whose delimiters are still ahead, with their offsets in order. Their text is
-  // scanned as usual; a construct that starts inside one and runs past a delimiter (code, math, a link)
-  // undoes it, and its delimiters are text again.
+  // The CriticMarkup construct whose delimiters are still ahead (at most one), with their offsets in order.
+  // Its text is scanned as usual; a construct that starts inside it and runs past a delimiter (code, math,
+  // a link) undoes it, and its delimiters are text again.
   interface Pending {
     c: Critic;
     at: number[];
@@ -308,7 +308,7 @@ export function scanInline(text: string, opts: ScanOptions): InlineScan {
   while (i < n) {
     const c = text[i];
 
-    // Delimiters ahead, innermost first; one the scan went past undoes its construct.
+    // A delimiter ahead; one the scan went past undoes its construct.
     let delimiter = false;
     while (pending.length) {
       const top = pending[pending.length - 1];
@@ -365,11 +365,10 @@ export function scanInline(text: string, opts: ScanOptions): InlineScan {
       continue;
     }
 
-    // A suggestion may sit in the text a message is anchored to (`{=={~~a~>b~~}==}`); nothing else nests.
-    const outer = pending.length ? pending[pending.length - 1] : undefined;
-    if (c === "{" && (!outer || (pending.length === 1 && outer.c.type === "highlight"))) {
+    // Nothing nests: CriticMarkup defines no nesting, and other tools would read it each their own way.
+    if (c === "{" && !pending.length) {
       const opener = text.slice(i + 1, i + 3);
-      if (opener === ">>" && !outer) {
+      if (opener === ">>") {
         // A message ends at the first `<<}`; there is no escape (CriticMarkup has none).
         const close = find("<<}", i + 3);
         if (close < 0) {
@@ -383,10 +382,10 @@ export function scanInline(text: string, opts: ScanOptions): InlineScan {
         continue;
       }
       const type = CRITIC_OPENERS[opener];
-      if (type && !(outer && type === "highlight")) {
+      if (type) {
         const mid: number = type === "sub" ? find("~>", i + 3) : i + 3;
         const close = mid < 0 ? -1 : find(`${opener}}`, type === "sub" ? mid + 2 : i + 3);
-        if (close >= 0 && (!outer || close + 3 <= outer.at[0])) {
+        if (close >= 0) {
           const k: Critic = { type, from: i, to: close + 3 };
           if (type === "highlight") k.text = { from: i + 3, to: close };
           else if (type === "sub") {
@@ -506,8 +505,6 @@ export function scanInline(text: string, opts: ScanOptions): InlineScan {
   // A construct whose delimiters the scan never reached (a comment ran over them) is text.
   for (const p of pending) undo(p);
   if (undone.size) out.skips = out.skips.filter((s) => !undone.has(s));
-  // An inner suggestion is done before the highlight around it.
-  out.critics.sort((a, b) => a.from - b.from);
   return out;
 }
 

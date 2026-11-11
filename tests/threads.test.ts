@@ -4,6 +4,7 @@ import {
   parse,
   parseBook,
   parseThreads,
+  resolve,
   resolveSuggestions,
   sha1Hex,
   signRevision,
@@ -83,6 +84,12 @@ describe("threads", () => {
     expect(t.anchor).toMatchObject({ text: TCP, marked: false });
   });
 
+  it("keeps closing quotes and brackets after a sentence end with the sentence before", () => {
+    expect(threads("他说：“好。”她答：“行。”{>>@Claude 谁说的<<}")[0].anchor.text).toBe("她答：“行。”");
+    expect(threads("前一句。」（括号里。）后一句{>>@Claude 问<<}")[0].anchor.text).toBe("后一句");
+    expect(threads('He said "Hi." Then he left.{>>@Claude ok?<<}')[0].anchor.text).toBe("Then he left.");
+  });
+
   it("finds several threads on one line, spaces allowed between messages", () => {
     const ts = threads("甲句。{>>@Claude 一<<} {>>Claude: 二<<}乙句{>>@GPT 三<<}");
     expect(ts).toHaveLength(2);
@@ -136,12 +143,10 @@ describe("threads", () => {
     expect(threadId("@Claude 对吗", 0)).toBe(sha1Hex(new TextEncoder().encode("@Claude 对吗\n0")).slice(0, 8));
   });
 
-  it("reads a suggestion inside the {==…==} anchor, and the anchor as the original reads", () => {
-    const src = `为了{=={~~防止丢包~>&&同步&&[@${MODEL}]~~}==}{>>@Claude 对吗<<}`;
-    const [t] = threads(src);
-    expect(t.anchor).toMatchObject({ text: "防止丢包", marked: true, owner: "human" });
-    expect(suggestionsOf(parse(src))).toHaveLength(1);
-    expect(suggestRevision("为了{==防止丢包==}{>>@Claude 对吗<<}", "为了{==同步==}{>>@Claude 对吗<<}", MODEL)).toMatchObject({ ok: true, text: src });
+  it("reads nothing nested: a suggestion inside {==…==} is the highlight's text", () => {
+    const src = `为了{=={~~防止丢包~>同步~~}==}{>>@Claude 对吗<<}`;
+    expect(threads(src)[0].anchor).toMatchObject({ text: "{~~防止丢包~>同步~~}", marked: true });
+    expect(suggestionsOf(parse(src))).toEqual([]);
   });
 
   it("keeps the ID when a suggestion in the anchor is accepted", () => {
@@ -201,9 +206,56 @@ describe("suggestions", () => {
     }
   });
 
-  it("refuses a change over a line break", () => {
-    const s = suggestRevision("一句。", "一句。\n新的一行。", MODEL);
-    expect(s).toMatchObject({ ok: false, reason: "multiline" });
+  it("drops the {== ==} of a highlight the change touches and writes the suggestion in its place", () => {
+    const src = "为了{==防止丢包==}{>>@Claude 对吗<<}";
+    const want = `为了{~~防止丢包~>&&同步&&[@${MODEL}]~~}{>>@Claude 对吗<<}`;
+    // Whether the revision kept the delimiters or dropped them itself.
+    for (const rev of ["为了{==同步==}{>>@Claude 对吗<<}", "为了同步{>>@Claude 对吗<<}"]) {
+      const s = suggest(src, rev);
+      expect(s.text).toBe(want);
+      expect(s.unhighlighted).toBe(1);
+      expect(s.rejected).toBe("为了防止丢包{>>@Claude 对吗<<}");
+      expect(s.accepted).toBe(`为了&&同步&&[@${MODEL}]{>>@Claude 对吗<<}`);
+    }
+    // The thread keeps its ID; its anchor is now the sentence, read as the original.
+    const [before] = threads(src);
+    const [after] = threads(want);
+    expect(after.id).toBe(before.id);
+    expect(after.anchor.text).toBe("为了防止丢包");
+    // A highlight the change does not touch stays.
+    expect(suggest("甲{==乙==}{>>@Claude 问<<}丙。", "甲{==乙==}{>>@Claude 问<<}丁。").text).toBe(`甲{==乙==}{>>@Claude 问<<}{~~丙~>&&丁&&[@${MODEL}]~~}。`);
+  });
+
+  it("splits a change over several lines into a suggestion on each", () => {
+    const s = suggest("第一行有错子。\n第二行也有错子。", "第一行有错字。\n第二行也有错字。");
+    expect(s.text).toBe(`第一行有错{~~子~>&&字&&[@${MODEL}]~~}。\n第二行也有错{~~子~>&&字&&[@${MODEL}]~~}。`);
+  });
+
+  it("refuses a change that adds or removes a line break in a person's words", () => {
+    expect(suggestRevision("一句。", "一句。\n新的一行。", MODEL)).toMatchObject({ ok: false, reason: "multiline" });
+    expect(suggestRevision("一句。\n二句。", "一句。二句。", MODEL)).toMatchObject({ ok: false, reason: "multiline" });
+  });
+
+  it("makes a change over a line break directly when it touches only AI text", () => {
+    const o = `人写的。\n\n&& Claude (${MODEL})\n\n模型的一句。模型的二句。\n\n&&`;
+    const r = `人写的。\n\n&& Claude (${MODEL})\n\n模型的一句。\n模型的二句。\n\n&&`;
+    const s = suggest(o, r);
+    expect(s.direct).toBe(1);
+    expect(s.count).toBe(0);
+    expect(s.text).toBe(signRevision(o, r, MODEL).text);
+  });
+
+  it("takes inline code into the suggestion whole", () => {
+    expect(suggest("看 `foo()` 这里。", "看 `bar()` 这里。").text).toBe(`看 {~~\`foo()\`~>&&\`bar()\`&&[@${MODEL}]~~} 这里。`);
+  });
+
+  it("refuses a change where CriticMarkup can't be read: a comment, the frontmatter", () => {
+    expect(suggestRevision("人。\n%%\n注释里一句\n%%", "人。\n%%\n注释里二句\n%%", MODEL)).toMatchObject({ ok: false, reason: "unwritable" });
+    expect(suggestRevision("---\ntitle: 甲\n---\n人。", "---\ntitle: 乙\n---\n人。", MODEL)).toMatchObject({ ok: false, reason: "unwritable" });
+  });
+
+  it("refuses a change that signing can't mark (code without a declaration)", () => {
+    expect(suggestRevision("```\nlet a = 1\n```", "```\nlet a = 2\n```", MODEL)).toMatchObject({ ok: false, reason: "unmarked" });
   });
 
   it("adds a record at the end of the thread on accept and on reject", () => {
@@ -217,8 +269,19 @@ describe("suggestions", () => {
     expect(resolveSuggestions(src, false, { history: false })).toBe(`${TCP}{>>@Claude 这句对吗？<<}{>>Claude: 不对<<}`);
   });
 
-  it("starts a thread of its own for a record when no thread is beside the suggestion", () => {
-    expect(resolveSuggestions("我{--非常--}喜欢猫。", true)).toBe("我{>>was: 非常<<}喜欢猫。");
+  it("starts a thread of its own for a record when no thread is beside the suggestion, with no status", () => {
+    const out = resolveSuggestions("我{--非常--}喜欢猫。", true);
+    expect(out).toBe("我{>>was: 非常<<}喜欢猫。");
+    expect(threads(out)[0].status).toBeNull();
+  });
+
+  it("says which records could not be written, and resolves the suggestion all the same", () => {
+    const r = resolve(`甲{~~a<<}b~>&&c&&~~}。`, true);
+    expect(r.text).toBe("甲&&c&&。");
+    expect(r.unrecorded.map((u) => u.reason)).toEqual(["closer"]);
+    expect(resolve(`甲{~~a~>&&c&&~~}。`, true).unrecorded).toEqual([]);
+    // With records off, there is nothing to report.
+    expect(resolve(`甲{~~a<<}b~>&&c&&~~}。`, true, { history: false }).unrecorded).toEqual([]);
   });
 
   it("adds one record per suggestion, each after its own thread", () => {
@@ -229,8 +292,8 @@ describe("suggestions", () => {
 
 describe("stripThreads", () => {
   it("drops messages and records, reads open suggestions as rejected, keeps highlighted words", () => {
-    const src = `TCP 三次握手是为了{=={~~防止丢包~>&&同步&&[@${MODEL}]~~}==}{>>@Claude 对吗<<}{>>was: x<<}，{++&&新&&++}完。`;
-    expect(stripThreads(src)).toBe("TCP 三次握手是为了防止丢包，完。");
+    const src = `TCP 三次握手是为了{==防止==}{~~丢包~>&&同步&&[@${MODEL}]~~}{>>@Claude 对吗<<}{>>was: x<<}，{++&&新&&++}完{--了--}。`;
+    expect(stripThreads(src)).toBe("TCP 三次握手是为了防止丢包，完了。");
   });
 
   it("leaves Rakkan marks and CriticMarkup in code as they are", () => {
