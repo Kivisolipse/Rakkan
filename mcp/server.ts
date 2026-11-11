@@ -1,13 +1,20 @@
 // rakkan-mcp: the rakkan command's sign and lint as MCP tools, in front of a
 // filesystem MCP server.
 //
-//   rakkan-mcp [--keep-human] [--deny-dir NAME]... [--book PATH] -- <command> [args...]
+//   rakkan-mcp [--keep-human] [--deny-dir NAME]... [--book PATH]
+//              [--notify URL]... [--notify-body full] [--vault-name NAME] -- <command> [args...]
 //
 // Starts <command> as a stdio MCP server and passes every message through,
-// adding two tools to its list:
+// adding four tools to its list:
 //
-//   rakkan_sign  edit a note and mark exactly what changed, as `rakkan sign` does
-//   rakkan_lint  what `rakkan lint` reports, with the note's authorship shares
+//   rakkan_sign     edit a note and mark exactly what changed, as `rakkan sign` does
+//   rakkan_lint     what `rakkan lint` reports, with the note's authorship shares
+//   rakkan_threads  the comment threads in the notes that call the agent
+//   rakkan_reply    reply in a thread; edits to a person's words become suggestions
+//
+// --notify sends a GET to each URL template after a reply, with {title},
+// {body} (the note's name; with --notify-body full, the start of the reply)
+// and {url} (an obsidian:// link when --vault-name is given) filled in.
 //
 // Notes are read and written through the wrapped server's own read_text_file
 // and write_file, so its allowed directories and filters apply. The agent
@@ -16,8 +23,25 @@
 
 import { spawn } from "node:child_process";
 import readline from "node:readline";
-import { carryOwners, lint, parse, parseAuthor, parseBook, signRevision, stripMarkers, type Author, type ParseResult } from "../src/core";
+import {
+  carryOwners,
+  lint,
+  locate,
+  parse,
+  parseAuthor,
+  parseBook,
+  replyTo,
+  signRevision,
+  stripMarkers,
+  threadEntries,
+  type Author,
+  type EditOutcome,
+  type ParseResult,
+  type StatusFilter,
+  type ThreadEntry,
+} from "../src/core";
 import { setLanguage, t } from "../src/i18n";
+import { notifyUrls } from "./notify";
 
 setLanguage("en");
 
@@ -26,7 +50,9 @@ setLanguage("en");
 const argv = process.argv.slice(2);
 const sep = argv.indexOf("--");
 if (sep < 0 || sep === argv.length - 1) {
-  process.stderr.write("usage: rakkan-mcp [--keep-human] [--deny-dir NAME]... [--book PATH] -- <command> [args...]\n");
+  process.stderr.write(
+    "usage: rakkan-mcp [--keep-human] [--deny-dir NAME]... [--book PATH] [--notify URL]... [--notify-body full] [--vault-name NAME] -- <command> [args...]\n",
+  );
   process.exit(2);
 }
 const own = argv.slice(0, sep);
@@ -34,9 +60,15 @@ const [command, ...commandArgs] = argv.slice(sep + 1);
 const keepHuman = own.includes("--keep-human");
 const denyDirs: string[] = [];
 let bookPath: string | undefined;
+const notifyTemplates: string[] = [];
+let notifyBody: "name" | "full" = "name";
+let vaultName: string | undefined;
 for (let i = 0; i < own.length; i++) {
   if (own[i] === "--deny-dir" && own[i + 1]) denyDirs.push(own[++i]);
   else if (own[i] === "--book" && own[i + 1]) bookPath = own[++i];
+  else if (own[i] === "--notify" && own[i + 1]) notifyTemplates.push(own[++i]);
+  else if (own[i] === "--notify-body" && own[i + 1]) notifyBody = own[++i] === "full" ? "full" : "name";
+  else if (own[i] === "--vault-name" && own[i + 1]) vaultName = own[++i];
 }
 
 // ── Plumbing ────────────────────────────────────────────────────────────
@@ -115,6 +147,7 @@ const INSTRUCTIONS = [
   "Before you finish, run rakkan_lint on each note you wrote and fix the problems your edit caused.",
   keepHuman ? "Human-written text is kept as written here: rakkan_sign refuses edits that delete or replace it, so add your words next to it." : "",
   "If the folder has an AGENTS.md, it sets local rules, such as the name to sign blocks with.",
+  "People leave you messages in notes. Find the ones calling you with rakkan_threads and answer with rakkan_reply; a person's words you may only change as suggestions.",
 ]
   .filter(Boolean)
   .join("\n");
@@ -162,6 +195,60 @@ const RAKKAN_TOOLS = [
     },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
+  {
+    name: "rakkan_threads",
+    title: "Comment threads (Rakkan)",
+    description:
+      "List the comment threads in the notes that call you. People leave messages as CriticMarkup comments `{>>…<<}` after a sentence or a highlight `{==…==}`, and call an AI with @ and its key. Each thread comes with its id, path, line, the headings above it, the words it is about (anchor, with who wrote them), the paragraph as plain text, the messages so far, who it calls and its status: waiting (a person spoke last), replied (an AI spoke last) or done (closed with ✓). Answer with rakkan_reply.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        to: { type: "string", description: "The key the threads call, e.g. Claude. By default name." },
+        name: { type: "string", description: "The name you sign with, your key in the author book, e.g. Claude." },
+        status: {
+          type: "string",
+          enum: ["waiting", "replied", "done", "all"],
+          description: "Which threads: waiting for an answer (the default), replied, done or all.",
+          default: "waiting",
+        },
+        path: { type: "string", description: "Only the notes in this folder. By default every allowed directory." },
+      },
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "rakkan_reply",
+    title: "Reply in a thread (Rakkan)",
+    description:
+      "Reply in a comment thread from rakkan_threads: your text goes at the end of the thread as `{>>name: text<<}`. Edits change the note too: words an AI wrote change directly, and a person's words get suggestions (`{~~old~>new~~}`) for them to accept or reject. A suggestion stays within a line and can't change code or a link's URL, so such an edit fails and nothing is written; the result says which kind each failed edit is: split it into edits within one line, or say it in your text." +
+      (keepHuman ? " Human-written text cannot be changed directly here." : " With direct, a person's words change directly too; use it only when they asked for that."),
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "The note, as rakkan_threads gave it." },
+        id: { type: "string", description: "The thread's id from rakkan_threads." },
+        model: { type: "string", description: "Your model ID as your provider's API spells it, e.g. claude-opus-5-5. Your words in the note are signed with it." },
+        name: { type: "string", description: "The name you sign messages with, your key in the author book, e.g. Claude." },
+        text: { type: "string", description: "Your reply, on one line." },
+        edits: {
+          type: "array",
+          description: "Changes to the note, applied in order to the note as it reads after the previous one.",
+          items: {
+            type: "object",
+            properties: {
+              oldText: { type: "string", description: "The passage to change, copied from the note. Markers may be included or left out. It must occur once." },
+              newText: { type: "string", description: "What the passage should read, in plain words." },
+            },
+            required: ["oldText", "newText"],
+          },
+        },
+        direct: { type: "boolean", description: "Change a person's words directly instead of suggesting." + (keepHuman ? " Not allowed here." : ""), default: false },
+        dryRun: { type: "boolean", description: "Show the result without writing it.", default: false },
+      },
+      required: ["path", "id", "model", "name", "text"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
 ];
 
 function denied(path: string): string | null {
@@ -179,33 +266,11 @@ async function loadBook(): Promise<Record<string, Author>> {
   }
 }
 
-function countOf(s: string, sub: string): number[] {
-  const hits: number[] = [];
-  for (let i = s.indexOf(sub); i >= 0; i = s.indexOf(sub, i + 1)) hits.push(i);
-  return hits;
-}
-
-const clip = (s: string, max = 60) => {
-  const one = s.replace(/\s+/g, " ").trim();
-  return one.length > max ? one.slice(0, max - 1) + "…" : one;
-};
-
-/** Where `oldText` is in the note: as written, or in the text without markers. */
-function locate(doc: string, oldText: string): { from: number; to: number } {
-  if (!oldText) throw new Error("oldText is empty; copy the passage to replace from the note");
-  const unique = (hits: number[]) => {
-    if (hits.length > 1) throw new Error(`oldText occurs ${hits.length} times; include more of the text around it`);
-    return hits.length === 1;
-  };
-  const raw = countOf(doc, oldText);
-  if (unique(raw)) return { from: raw[0], to: raw[0] + oldText.length };
-  const plain = stripMarkers(parse(doc));
-  for (const q of [oldText, stripMarkers(parse(oldText)).text]) {
-    if (!q) continue;
-    const hits = countOf(plain.text, q);
-    if (unique(hits)) return { from: plain.map[hits[0]], to: plain.map[hits[0] + q.length - 1] + 1 };
-  }
-  throw new Error(`oldText not found: «${clip(oldText)}»`);
+/** The author book with the agent's own keys as AI authors where the book has no entry for them. */
+async function bookWith(...keys: string[]): Promise<Record<string, Author>> {
+  const book = await loadBook();
+  for (const key of keys) if (key && !book[key]) book[key] = { key, kind: "ai" };
+  return book;
 }
 
 /** One code per character of the note without markers: H for human-written text, x for anything else. */
@@ -341,9 +406,119 @@ async function rakkanLint(args: Record<string, unknown>): Promise<string> {
   return [`${path}: ${issues.length ? `${issues.length} problem${issues.length > 1 ? "s" : ""}` : "no problems"}.`, ...issues, ...shares(r)].join("\n");
 }
 
+/** The folders the wrapped server allows, from list_allowed_directories. */
+async function allowedDirs(): Promise<string[]> {
+  if (!(await tools()).has("list_allowed_directories")) return ["."];
+  const text = await callInner("list_allowed_directories", {});
+  const dirs = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !/^allowed directories/i.test(l));
+  return dirs.length ? dirs : ["."];
+}
+
+/** The Markdown notes under `dir`, by the wrapped server's search_files. */
+async function notesUnder(dir: string): Promise<string[]> {
+  const text = await callInner("search_files", { path: dir, pattern: "**/*.md" });
+  return text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => /\.md$/i.test(l));
+}
+
+const STATUSES: StatusFilter[] = ["waiting", "replied", "done", "all"];
+const READ_BATCH = 16;
+
+async function rakkanThreads(args: Record<string, unknown>): Promise<string> {
+  const name = typeof args.name === "string" ? args.name.trim() : "";
+  const to = typeof args.to === "string" && args.to.trim() ? args.to.trim() : name;
+  const status = (typeof args.status === "string" ? args.status : "waiting") as StatusFilter;
+  if (!STATUSES.includes(status)) throw new Error(`status must be one of ${STATUSES.join(", ")}`);
+  const root = typeof args.path === "string" && args.path.trim() ? args.path.trim() : undefined;
+  if (root) {
+    const block = denied(root);
+    if (block) throw new Error(block);
+  }
+  const listed = await Promise.all((root ? [root] : await allowedDirs()).map(notesUnder));
+  const paths = [...new Set(listed.flat())].filter((p) => !denied(p));
+  const book = await bookWith(name, to);
+  const found: ThreadEntry[] = [];
+  for (let i = 0; i < paths.length; i += READ_BATCH) {
+    const batch = paths.slice(i, i + READ_BATCH);
+    const texts = await Promise.all(batch.map((p) => readNote(p).catch(() => "")));
+    batch.forEach((p, k) => {
+      if (texts[k].includes("{>>")) found.push(...threadEntries(p, texts[k], { book, to: to || undefined, status }));
+    });
+  }
+  return JSON.stringify({ threads: found, notes: paths.length }, null, 2);
+}
+
+function outcomeLine(e: EditOutcome, i: number): string {
+  const s = (n: number) => (n === 1 ? "" : "s");
+  if (e.outcome === "direct") return `- edit ${i + 1}: direct, ${e.changes} change${s(e.changes)} signed`;
+  if (e.outcome === "suggested") {
+    const more = [
+      e.direct ? `${e.direct} in AI text made directly` : "",
+      e.unhighlighted ? `${e.unhighlighted} highlight${s(e.unhighlighted)} taken off for it` : "",
+    ].filter(Boolean);
+    return `- edit ${i + 1}: suggestion, ${e.suggestions} suggestion${s(e.suggestions)}${more.length ? ` (${more.join("; ")})` : ""}`;
+  }
+  return `- edit ${i + 1}: failed (${e.kind})${e.message ? `: ${e.message}` : ""}`;
+}
+
+async function notify(who: string, path: string, reply: string): Promise<void> {
+  for (const url of notifyUrls({ templates: notifyTemplates, body: notifyBody, vaultName }, who, path, reply)) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) process.stderr.write(`rakkan-mcp: notify returned ${res.status}\n`);
+    } catch (e) {
+      process.stderr.write(`rakkan-mcp: notify failed: ${(e as Error).message}\n`);
+    }
+  }
+}
+
+async function rakkanReply(args: Record<string, unknown>): Promise<string> {
+  const path = String(args.path ?? "");
+  const block = denied(path);
+  if (block) throw new Error(block);
+  const id = typeof args.id === "string" ? args.id.trim() : "";
+  if (!id) throw new Error("id must be a thread id from rakkan_threads");
+  const model = typeof args.model === "string" ? args.model.trim() : "";
+  if (!model || /[\s[\]]/.test(model)) throw new Error("model must be your model ID without spaces or brackets, e.g. claude-opus-5-5");
+  const name = typeof args.name === "string" ? args.name.trim() : "";
+  const text = typeof args.text === "string" ? args.text : "";
+  const edits = args.edits === undefined ? [] : (args.edits as Array<{ oldText: string; newText: string }>);
+  if (!Array.isArray(edits) || edits.some((e) => typeof e?.oldText !== "string" || typeof e?.newText !== "string")) {
+    throw new Error("edits must be an array of { oldText, newText } strings");
+  }
+  if (args.direct === true && keepHuman) {
+    throw new Error("direct is not allowed here: human-written text is kept as written. Leave direct out to suggest instead. Nothing was written.");
+  }
+  const dryRun = args.dryRun === true;
+
+  const before = await readNote(path);
+  const book = await bookWith(name);
+  const res = replyTo(before, id, { name, model, text, edits, direct: args.direct === true, keepHuman, book });
+  if (!res.ok) throw new Error([`${res.error}.`, ...res.edits.map(outcomeLine)].join("\n"));
+  if (!dryRun) {
+    const now = await readNote(path);
+    if (now !== before) throw new Error(`${path} changed while the reply was being written; read it again and retry. Nothing was written.`);
+    await writeNote(path, res.text);
+    if (notifyTemplates.length) void notify(name, path, text);
+  }
+  const out = [`${dryRun ? "Dry run: would reply" : "Replied"} in thread ${id} of ${path} (line ${res.thread.line + 1}).`, ...res.edits.map(outcomeLine)];
+  const issues = lintLines(parse(res.text), book);
+  const had = lintLines(parse(before), book).length;
+  out.push(issues.length ? `Lint (${had} before the reply):` : "Lint: no problems.", ...issues);
+  out.push("", "```diff", diff(before, res.text), "```");
+  return out.join("\n");
+}
+
 const HANDLERS: Record<string, (args: Record<string, unknown>) => Promise<string>> = {
   rakkan_sign: rakkanSign,
   rakkan_lint: rakkanLint,
+  rakkan_threads: rakkanThreads,
+  rakkan_reply: rakkanReply,
 };
 
 /** A unified diff of the lines that differ, in hunks with two lines of context. */

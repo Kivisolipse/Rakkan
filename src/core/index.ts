@@ -32,3 +32,5 @@ export { clarifications, clarifyOptions, clarifyQuote, insertQuote, nextMixedQuo
 export type { Clarification, ClarifyOptions, ClarifyRefusal, QuoteRef } from "./clarify";
 export { applyEdits, criticsOf, parseThreads, resolve, resolveEdits, resolveSuggestions, sha1Hex, stripThreads, suggestRevision, suggestionsOf, threadId, threadsOf } from "./threads";
 export type { AnchorOwner, Message, Resolved, ResolveOptions, Suggested, SuggestFailure, Suggestion, TextEdit, Thread, ThreadStatus, Unrecorded } from "./threads";
+export { locate, LocateError, replyTo, threadEntries } from "./reply";
+export type { EditOutcome, FailKind, Replied, ReplyOptions, StatusFilter, ThreadEntry } from "./reply";
