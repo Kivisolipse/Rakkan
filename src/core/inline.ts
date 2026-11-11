@@ -3,7 +3,8 @@
 
 import type { Attr, Claim, DiagnosticCode, InlineSpan, MarkType, Role } from "./types";
 
-export type SkipType = "code" | "math" | "comment" | "url";
+/** `critic`: a CriticMarkup delimiter (`{==` `~>` `++}` …); a whole `{>>…<<}` is a `comment`. */
+export type SkipType = "code" | "math" | "comment" | "url" | "critic";
 
 export interface Range {
   from: number;
@@ -22,6 +23,20 @@ export interface Cite extends Range {
   key: string;
 }
 
+/**
+ * A CriticMarkup construct, opened and closed on one line: a message `{>>text<<}`, the text it is anchored
+ * to `{==text==}`, or a suggestion `{~~old~>new~~}`, `{++new++}`, `{--old--}`.
+ */
+export interface Critic extends Range {
+  type: "comment" | "highlight" | "sub" | "add" | "del";
+  /** comment, highlight: what stands between the delimiters. */
+  text?: Range;
+  /** sub, del: the text it takes out. */
+  old?: Range;
+  /** sub, add: the text it puts in. */
+  new?: Range;
+}
+
 export interface InlineScan {
   skips: Skip[];
   tokens: Token[];
@@ -30,6 +45,9 @@ export interface InlineScan {
   cites: Cite[];
   endsInComment: boolean;
   mathSwallow: Range[];
+  critics: Critic[];
+  /** `{>>` with no `<<}` after it on the line: shown as text. */
+  unclosedComments: Range[];
 }
 
 export interface ScanOptions {
@@ -48,6 +66,18 @@ export interface ScanOptions {
    * cites are scanned.
    */
   rendered?: boolean;
+}
+
+const CRITIC_OPENERS: Record<string, Critic["type"] | undefined> = { "==": "highlight", "~~": "sub", "++": "add", "--": "del" };
+
+/** Whether a CriticMarkup construct opens at `i`, unescaped: a bare URL stops there, as a message often follows a link. */
+function criticAt(text: string, i: number): boolean {
+  if (text[i] !== "{") return false;
+  const o = text.slice(i + 1, i + 3);
+  if (o !== ">>" && CRITIC_OPENERS[o] === undefined) return false;
+  let slashes = 0;
+  while (text[i - 1 - slashes] === "\\") slashes++;
+  return slashes % 2 === 0;
 }
 
 const isSpace = (c: string) => c === " " || c === "\t" || c === "　";
@@ -192,7 +222,7 @@ function bareUrlEnd(text: string, i: number): number {
   while (j < text.length) {
     const c = text[j];
     const code = c.charCodeAt(0);
-    if (isSpace(c) || c === "<" || c === ">" || c === '"' || code > 0x7e || code < 0x21) break;
+    if (isSpace(c) || c === "<" || c === ">" || c === '"' || code > 0x7e || code < 0x21 || criticAt(text, j)) break;
     if (c === "(") parens++;
     else if (c === ")") {
       if (parens === 0) break;
@@ -217,9 +247,33 @@ export function scanInline(text: string, opts: ScanOptions): InlineScan {
     cites: [],
     endsInComment: false,
     mathSwallow: [],
+    critics: [],
+    unclosedComments: [],
   };
   const n = text.length;
   let i = 0;
+  // CriticMarkup constructs whose delimiters are still ahead, with their offsets in order. Their text is
+  // scanned as usual; a construct that starts inside one and runs past a delimiter (code, math, a link)
+  // undoes it, and its delimiters are text again.
+  interface Pending {
+    c: Critic;
+    at: number[];
+    len: number[];
+    skips: Skip[];
+  }
+  const pending: Pending[] = [];
+  const undone = new Set<Skip>();
+  const undo = (p: Pending) => p.skips.forEach((s) => undone.add(s));
+  // The next offset of each delimiter, kept: searches only move forward, so a line full of openers
+  // without closers stays linear.
+  const found = new Map<string, number>();
+  const find = (needle: string, from: number) => {
+    const at = found.get(needle);
+    if (at !== undefined && (at < 0 || at >= from)) return at;
+    const next = text.indexOf(needle, from);
+    found.set(needle, next);
+    return next;
+  };
   /** Whether a pair of each kind is open so far on the line (an odd number of markers). */
   const open = { amp: false, at: false };
   // Built on first use, for the whole line, so no construct rescans the rest of the line.
@@ -253,6 +307,29 @@ export function scanInline(text: string, opts: ScanOptions): InlineScan {
 
   while (i < n) {
     const c = text[i];
+
+    // Delimiters ahead, innermost first; one the scan went past undoes its construct.
+    let delimiter = false;
+    while (pending.length) {
+      const top = pending[pending.length - 1];
+      const at = top.at[0];
+      if (i > at) {
+        undo(pending.pop()!);
+        continue;
+      }
+      if (i === at) {
+        const len = top.len.shift()!;
+        top.at.shift();
+        const skip: Skip = { from: i, to: i + len, type: "critic" };
+        out.skips.push(skip);
+        top.skips.push(skip);
+        if (!top.at.length) out.critics.push(pending.pop()!.c);
+        i += len;
+        delimiter = true;
+      }
+      break;
+    }
+    if (delimiter) continue;
 
     if (c === "&" || c === "@") {
       const len = runLength(text, i);
@@ -288,6 +365,46 @@ export function scanInline(text: string, opts: ScanOptions): InlineScan {
       continue;
     }
 
+    // A suggestion may sit in the text a message is anchored to (`{=={~~a~>b~~}==}`); nothing else nests.
+    const outer = pending.length ? pending[pending.length - 1] : undefined;
+    if (c === "{" && (!outer || (pending.length === 1 && outer.c.type === "highlight"))) {
+      const opener = text.slice(i + 1, i + 3);
+      if (opener === ">>" && !outer) {
+        // A message ends at the first `<<}`; there is no escape (CriticMarkup has none).
+        const close = find("<<}", i + 3);
+        if (close < 0) {
+          out.unclosedComments.push({ from: i, to: i + 3 });
+          i += 3;
+          continue;
+        }
+        out.skips.push({ from: i, to: close + 3, type: "comment" });
+        out.critics.push({ type: "comment", from: i, to: close + 3, text: { from: i + 3, to: close } });
+        i = close + 3;
+        continue;
+      }
+      const type = CRITIC_OPENERS[opener];
+      if (type && !(outer && type === "highlight")) {
+        const mid: number = type === "sub" ? find("~>", i + 3) : i + 3;
+        const close = mid < 0 ? -1 : find(`${opener}}`, type === "sub" ? mid + 2 : i + 3);
+        if (close >= 0 && (!outer || close + 3 <= outer.at[0])) {
+          const k: Critic = { type, from: i, to: close + 3 };
+          if (type === "highlight") k.text = { from: i + 3, to: close };
+          else if (type === "sub") {
+            k.old = { from: i + 3, to: mid };
+            k.new = { from: mid + 2, to: close };
+          } else if (type === "add") k.new = { from: i + 3, to: close };
+          else k.old = { from: i + 3, to: close };
+          const skip: Skip = { from: i, to: i + 3, type: "critic" };
+          out.skips.push(skip);
+          pending.push(type === "sub" ? { c: k, at: [mid, close], len: [2, 3], skips: [skip] } : { c: k, at: [close], len: [3], skips: [skip] });
+          i += 3;
+          continue;
+        }
+      }
+      i++;
+      continue;
+    }
+
     if (c === "`" && !opts.rendered) {
       const len = runLength(text, i);
       let j = i + len;
@@ -314,7 +431,7 @@ export function scanInline(text: string, opts: ScanOptions): InlineScan {
       if (close < 0) {
         out.skips.push({ from: i, to: n, type: "comment" });
         out.endsInComment = true;
-        return out;
+        break;
       }
       out.skips.push({ from: i, to: close + 2, type: "comment" });
       i = close + 2;
@@ -363,7 +480,10 @@ export function scanInline(text: string, opts: ScanOptions): InlineScan {
       (startsWithCI(text, i, "http://") || startsWithCI(text, i, "https://")) &&
       (i === 0 || !isAsciiWord(text[i - 1]))
     ) {
-      const end = urlEnd(text, i, opts, open);
+      let end = urlEnd(text, i, opts, open);
+      // A URL in a suggestion ends at its delimiter, as it ends at the closing marker of a span.
+      const next = pending.length ? pending[pending.length - 1].at[0] : -1;
+      if (next >= 0 && end > next) end = next;
       out.skips.push({ from: i, to: end, type: "url" });
       i = end;
       continue;
@@ -383,6 +503,11 @@ export function scanInline(text: string, opts: ScanOptions): InlineScan {
 
     i++;
   }
+  // A construct whose delimiters the scan never reached (a comment ran over them) is text.
+  for (const p of pending) undo(p);
+  if (undone.size) out.skips = out.skips.filter((s) => !undone.has(s));
+  // An inner suggestion is done before the highlight around it.
+  out.critics.sort((a, b) => a.from - b.from);
   return out;
 }
 
@@ -574,8 +699,16 @@ export function parseLine(text: string, ctx: LineCtx): LineResult {
   });
   result.endsInComment = scan.endsInComment;
 
-  for (const s of scan.skips) {
-    if (s.type === "comment") for (let k = s.from; k < s.to; k++) role[k] = "meta";
+  // A message `{>>…<<}` is a comment like `%%…%%`; CriticMarkup delimiters are syntax, not counted (§2.1).
+  const skipRoles = () => {
+    for (const s of scan.skips) {
+      if (s.type === "comment") for (let k = s.from; k < s.to; k++) role[k] = "meta";
+      else if (s.type === "critic") for (let k = s.from; k < s.to; k++) role[k] = "syntax";
+    }
+  };
+  skipRoles();
+  for (const u of scan.unclosedComments) {
+    result.diagnostics.push({ from: u.from, to: u.to, code: "comment-unclosed", message: "留言的 {>> 在这一行没有 <<} 收尾，按原样显示" });
   }
   for (const m of scan.mathSwallow) {
     result.diagnostics.push({
@@ -775,9 +908,7 @@ export function parseLine(text: string, ctx: LineCtx): LineResult {
   });
 
   // Comments stay invisible even inside spans.
-  for (const s of scan.skips) {
-    if (s.type === "comment") for (let k = s.from; k < s.to; k++) role[k] = "meta";
-  }
+  skipRoles();
 
   result.segments = compact(n, role, attr, mark);
   result.spans.sort((a, b) => a.from - b.from);

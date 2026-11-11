@@ -51,11 +51,14 @@ export function atomicRanges(content: string): Range[] {
   }
   // Markers always go outside bold / highlight / strike / italic: `**&&x&&**` breaks
   // bold after CJK text (CommonMark flanking rules), `&&**x**&&` does not.
+  // CriticMarkup delimiters (`{==` `~~}` …) are no emphasis: blanked out, so markers can go inside them.
+  let masked = content;
+  for (const s of scan.skips) if (s.type === "critic") masked = masked.slice(0, s.from) + " ".repeat(s.to - s.from) + masked.slice(s.to);
   const emphasis = /(\*\*|__|==|~~)\S(?:.*?\S)?\1/g;
   let e: RegExpExecArray | null;
-  while ((e = emphasis.exec(content))) out.push({ from: e.index, to: e.index + e[0].length });
+  while ((e = emphasis.exec(masked))) out.push({ from: e.index, to: e.index + e[0].length });
   const italic = /(^|[^*])(\*[^\s*](?:[^*]*[^\s*])?\*)(?!\*)/g;
-  while ((e = italic.exec(content))) out.push({ from: e.index + e[1].length, to: e.index + e[0].length });
+  while ((e = italic.exec(masked))) out.push({ from: e.index + e[1].length, to: e.index + e[0].length });
   // Ranges that overlap are one: a bare URL can run into a link (`https://x.y/@@[t](…)`), and spreading
   // a change over one of them and then the other would depend on their order.
   out.sort((x, y) => x.from - y.from || y.to - x.to);

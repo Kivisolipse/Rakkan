@@ -123,7 +123,23 @@ type Range = { from: number; to: number };
 const within = (rs: Range[], i: number) => rs.some((r) => r.from <= i && i < r.to);
 
 /** `@`, `&` and `%` as raw HTML writes them: a backslash there would show. */
-const ENTITY: Record<string, string> = { "@": "&#64;", "&": "&amp;", "%": "&#37;" };
+const ENTITY: Record<string, string> = { "@": "&#64;", "&": "&amp;", "%": "&#37;", "{": "&#123;" };
+
+/**
+ * A `{` that opens CriticMarkup (`{>>` `{==` `{~~` `{++` `{--`) with its closer later on the line, which the
+ * parser may read as a message or suggestion. One without a closer is text to the parser too, and is left
+ * as it is (a backslash would show in raw HTML).
+ */
+function criticOpens(s: string, i: number): boolean {
+  if (s[i] !== "{") return false;
+  const o = s.slice(i + 1, i + 3);
+  if (o === "~~") {
+    const mid = s.indexOf("~>", i + 3);
+    return mid >= 0 && s.includes("~~}", mid + 2);
+  }
+  const closer = o === ">>" ? "<<}" : o === "==" || o === "++" || o === "--" ? `${o}}` : "";
+  return !!closer && s.includes(closer, i + 3);
+}
 
 /**
  * Every `@`, `&` and `%` of `s` escaped where CommonMark would show it as
@@ -137,7 +153,7 @@ function escapeSyntax(s: string, keep: Range[] = [], html: Range[] = []): string
     // A lone `@` forms no marker and no citation, and an escape would undo an email link (`a@b.c`): only
     // one in a run (`@@`) or after `[` (`[@key]`) is escaped.
     const lone = c === "@" && s[i - 1] !== "@" && s[i + 1] !== "@" && s[i - 1] !== "[";
-    if (!(c === "@" || c === "%" || c === "&") || lone || within(keep, i) || (c === "&" && ENTITY_RE.test(s.slice(i)))) out += c;
+    if (!(c === "@" || c === "%" || c === "&" || criticOpens(s, i)) || lone || within(keep, i) || (c === "&" && ENTITY_RE.test(s.slice(i)))) out += c;
     else if (within(html, i)) out += ENTITY[c];
     else out += escapedAt(s, i) ? c : "\\" + c;
   }
@@ -593,12 +609,12 @@ const LINE_START = /^(?:#|>|[-+*](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$)|<|~~~|\[[^\]
 
 /**
  * Whether one line of Markdown shows the same inside `「…」[@key]` as on its own: nothing in it that could
- * be a marker, code, math, a comment or a quotation mark, nothing that means something only at the start
+ * be a marker, code, math, a comment (CriticMarkup's too) or a quotation mark, nothing that means something only at the start
  * or end of a line (a trailing backslash would escape the `」`; `^id` is an Obsidian block ID), and no
  * space at either end, which a paragraph drops.
  */
 const inlineQuotable = (t: string) =>
-  /^[^`$%&@「」"\r\n\u2028\u2029]+$/.test(t) && t === t.trim() && !LINE_START.test(t) && !/\\$/.test(t) && !/\s\^[A-Za-z0-9-]+$/.test(t);
+  /^[^`$%&@「」"\r\n\u2028\u2029]+$/.test(t) && !/\{(?:>>|==|~~|\+\+|--)/.test(t) && t === t.trim() && !LINE_START.test(t) && !/\\$/.test(t) && !/\s\^[A-Za-z0-9-]+$/.test(t);
 
 /**
  * `text` as a quote of `key`. By default the text is Markdown (pasted or clipped into a note) and shows as

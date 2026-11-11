@@ -6,6 +6,15 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "
 import { dirname, join, relative, resolve } from "node:path";
 
 // src/core/inline.ts
+var CRITIC_OPENERS = { "==": "highlight", "~~": "sub", "++": "add", "--": "del" };
+function criticAt(text, i) {
+  if (text[i] !== "{") return false;
+  const o = text.slice(i + 1, i + 3);
+  if (o !== ">>" && CRITIC_OPENERS[o] === void 0) return false;
+  let slashes = 0;
+  while (text[i - 1 - slashes] === "\\") slashes++;
+  return slashes % 2 === 0;
+}
 var isSpace = (c) => c === " " || c === "	" || c === "\u3000";
 var isDigit = (c) => c >= "0" && c <= "9";
 var isAsciiWord = (c) => /[A-Za-z0-9_]/.test(c);
@@ -118,7 +127,7 @@ function bareUrlEnd(text, i) {
   while (j < text.length) {
     const c = text[j];
     const code = c.charCodeAt(0);
-    if (isSpace(c) || c === "<" || c === ">" || c === '"' || code > 126 || code < 33) break;
+    if (isSpace(c) || c === "<" || c === ">" || c === '"' || code > 126 || code < 33 || criticAt(text, j)) break;
     if (c === "(") parens++;
     else if (c === ")") {
       if (parens === 0) break;
@@ -139,10 +148,23 @@ function scanInline(text, opts) {
     literals: [],
     cites: [],
     endsInComment: false,
-    mathSwallow: []
+    mathSwallow: [],
+    critics: [],
+    unclosedComments: []
   };
   const n = text.length;
   let i = 0;
+  const pending = [];
+  const undone = /* @__PURE__ */ new Set();
+  const undo = (p) => p.skips.forEach((s) => undone.add(s));
+  const found = /* @__PURE__ */ new Map();
+  const find = (needle, from) => {
+    const at = found.get(needle);
+    if (at !== void 0 && (at < 0 || at >= from)) return at;
+    const next = text.indexOf(needle, from);
+    found.set(needle, next);
+    return next;
+  };
   const open = { amp: false, at: false };
   let escapedAt;
   const escaped = () => escapedAt ??= escapedMask(text);
@@ -171,6 +193,27 @@ function scanInline(text, opts) {
   }
   while (i < n) {
     const c = text[i];
+    let delimiter = false;
+    while (pending.length) {
+      const top = pending[pending.length - 1];
+      const at = top.at[0];
+      if (i > at) {
+        undo(pending.pop());
+        continue;
+      }
+      if (i === at) {
+        const len = top.len.shift();
+        top.at.shift();
+        const skip = { from: i, to: i + len, type: "critic" };
+        out.skips.push(skip);
+        top.skips.push(skip);
+        if (!top.at.length) out.critics.push(pending.pop().c);
+        i += len;
+        delimiter = true;
+      }
+      break;
+    }
+    if (delimiter) continue;
     if (c === "&" || c === "@") {
       const len = runLength(text, i);
       const want = c === "&" ? opts.ampLen : opts.atLen;
@@ -195,6 +238,43 @@ function scanInline(text, opts) {
         out.literals.push({ from: i + 1, to: i + 1 + len });
         i += 1 + len;
       } else i += 2;
+      continue;
+    }
+    const outer = pending.length ? pending[pending.length - 1] : void 0;
+    if (c === "{" && (!outer || pending.length === 1 && outer.c.type === "highlight")) {
+      const opener = text.slice(i + 1, i + 3);
+      if (opener === ">>" && !outer) {
+        const close = find("<<}", i + 3);
+        if (close < 0) {
+          out.unclosedComments.push({ from: i, to: i + 3 });
+          i += 3;
+          continue;
+        }
+        out.skips.push({ from: i, to: close + 3, type: "comment" });
+        out.critics.push({ type: "comment", from: i, to: close + 3, text: { from: i + 3, to: close } });
+        i = close + 3;
+        continue;
+      }
+      const type = CRITIC_OPENERS[opener];
+      if (type && !(outer && type === "highlight")) {
+        const mid = type === "sub" ? find("~>", i + 3) : i + 3;
+        const close = mid < 0 ? -1 : find(`${opener}}`, type === "sub" ? mid + 2 : i + 3);
+        if (close >= 0 && (!outer || close + 3 <= outer.at[0])) {
+          const k = { type, from: i, to: close + 3 };
+          if (type === "highlight") k.text = { from: i + 3, to: close };
+          else if (type === "sub") {
+            k.old = { from: i + 3, to: mid };
+            k.new = { from: mid + 2, to: close };
+          } else if (type === "add") k.new = { from: i + 3, to: close };
+          else k.old = { from: i + 3, to: close };
+          const skip = { from: i, to: i + 3, type: "critic" };
+          out.skips.push(skip);
+          pending.push(type === "sub" ? { c: k, at: [mid, close], len: [2, 3], skips: [skip] } : { c: k, at: [close], len: [3], skips: [skip] });
+          i += 3;
+          continue;
+        }
+      }
+      i++;
       continue;
     }
     if (c === "`" && !opts.rendered) {
@@ -222,7 +302,7 @@ function scanInline(text, opts) {
       if (close < 0) {
         out.skips.push({ from: i, to: n, type: "comment" });
         out.endsInComment = true;
-        return out;
+        break;
       }
       out.skips.push({ from: i, to: close + 2, type: "comment" });
       i = close + 2;
@@ -262,7 +342,9 @@ function scanInline(text, opts) {
       continue;
     }
     if ((c === "h" || c === "H") && (startsWithCI(text, i, "http://") || startsWithCI(text, i, "https://")) && (i === 0 || !isAsciiWord(text[i - 1]))) {
-      const end = urlEnd(text, i, opts, open);
+      let end = urlEnd(text, i, opts, open);
+      const next = pending.length ? pending[pending.length - 1].at[0] : -1;
+      if (next >= 0 && end > next) end = next;
       out.skips.push({ from: i, to: end, type: "url" });
       i = end;
       continue;
@@ -280,6 +362,9 @@ function scanInline(text, opts) {
     }
     i++;
   }
+  for (const p of pending) undo(p);
+  if (undone.size) out.skips = out.skips.filter((s) => !undone.has(s));
+  out.critics.sort((a, b) => a.from - b.from);
   return out;
 }
 function isActive(ctx, type) {
@@ -394,8 +479,15 @@ function parseLine(text, ctx) {
     rendered: ctx.rendered
   });
   result.endsInComment = scan.endsInComment;
-  for (const s of scan.skips) {
-    if (s.type === "comment") for (let k = s.from; k < s.to; k++) role[k] = "meta";
+  const skipRoles = () => {
+    for (const s of scan.skips) {
+      if (s.type === "comment") for (let k = s.from; k < s.to; k++) role[k] = "meta";
+      else if (s.type === "critic") for (let k = s.from; k < s.to; k++) role[k] = "syntax";
+    }
+  };
+  skipRoles();
+  for (const u of scan.unclosedComments) {
+    result.diagnostics.push({ from: u.from, to: u.to, code: "comment-unclosed", message: "\u7559\u8A00\u7684 {>> \u5728\u8FD9\u4E00\u884C\u6CA1\u6709 <<} \u6536\u5C3E\uFF0C\u6309\u539F\u6837\u663E\u793A" });
   }
   for (const m of scan.mathSwallow) {
     result.diagnostics.push({
@@ -563,9 +655,7 @@ function parseLine(text, ctx) {
     });
     applyPairs(pairTokens(zones.get(qi) ?? [], "quote"), a);
   });
-  for (const s of scan.skips) {
-    if (s.type === "comment") for (let k = s.from; k < s.to; k++) role[k] = "meta";
-  }
+  skipRoles();
   result.segments = compact(n, role, attr, mark);
   result.spans.sort((a, b) => a.from - b.from);
   return result;
@@ -1191,11 +1281,13 @@ function atomicRanges(content) {
       out.push({ from: m.index + lead, to: m.index + m[0].length });
     }
   }
+  let masked = content;
+  for (const s of scan.skips) if (s.type === "critic") masked = masked.slice(0, s.from) + " ".repeat(s.to - s.from) + masked.slice(s.to);
   const emphasis = /(\*\*|__|==|~~)\S(?:.*?\S)?\1/g;
   let e;
-  while (e = emphasis.exec(content)) out.push({ from: e.index, to: e.index + e[0].length });
+  while (e = emphasis.exec(masked)) out.push({ from: e.index, to: e.index + e[0].length });
   const italic = /(^|[^*])(\*[^\s*](?:[^*]*[^\s*])?\*)(?!\*)/g;
-  while (e = italic.exec(content)) out.push({ from: e.index + e[1].length, to: e.index + e[0].length });
+  while (e = italic.exec(masked)) out.push({ from: e.index + e[1].length, to: e.index + e[0].length });
   out.sort((x, y) => x.from - y.from || y.to - x.to);
   const merged = [];
   for (const r of out) {
@@ -2131,6 +2223,7 @@ var en = {
   "\u8BE5\u4EE3\u7801\u5757\u5DF2\u542F\u7528 {mark} \u6807\u8BB0\uFF0C\u590D\u5236\u65F6\u81EA\u52A8\u79FB\u9664": "This code block uses the {mark} marker; it is removed when you copy",
   // diagnostics from the parser
   "\u7F72\u540D\u6807\u8BB0\u88AB\u516C\u5F0F\u541E\u6CA1\uFF1A\u6B64\u5904\u7684 $ \u53EF\u80FD\u662F\u91D1\u989D\uFF0C\u8BF7\u5199\u4F5C \\$": "The markers were swallowed by a formula: this $ may be a price; write it as \\$",
+  "\u7559\u8A00\u7684 {>> \u5728\u8FD9\u4E00\u884C\u6CA1\u6709 <<} \u6536\u5C3E\uFF0C\u6309\u539F\u6837\u663E\u793A": "This comment's {>> has no <<} on the same line, so it shows as written",
   "\u4E0A\u4E00\u4E2A AI \u5757\u7F3A\u5C11\u7ED3\u5C3E &&\uFF0C\u5DF2\u5728\u6B64\u5904\u7ED3\u675F": "The previous AI block has no closing &&; it ends here",
   "\u6B64 && \u4E4B\u524D\u6CA1\u6709\u5E26\u7F72\u540D\u7684\u5F00\u5934\uFF0C\u6309\u539F\u6837\u663E\u793A": "This && has no signed opening before it; shown as is",
   "\u4EE3\u7801\u56F4\u680F\u672A\u95ED\u5408\uFF1A\u5176\u540E\u7684\u7F72\u540D\u6807\u8BB0\u5168\u90E8\u5931\u6548": "The code fence is never closed: every marker after it is ignored",
@@ -2231,6 +2324,9 @@ var en = {
   "\u4ECE\u7F72\u540D\u5B58\u6863\u6062\u590D\u6807\u8BB0": "Restore markers from the authorship archive",
   "\u6309\u5E93\u6839\u76EE\u5F55\u7684 rakkan-authorship.json\uFF0C\u4E3A\u79FB\u9664\u540E\u672A\u7ECF\u4FEE\u6539\u7684\u7B14\u8BB0\u6062\u590D\u539F\u6709\u6807\u8BB0\u3002": "Restore the original markers, from rakkan-authorship.json at the root of the vault, to the notes not changed since they were removed.",
   "\u6062\u590D\u2026": "Restore\u2026",
+  "\u5173\u4E8E": "About",
+  "\u6E90\u4EE3\u7801\u4E0E\u95EE\u9898\u53CD\u9988": "Source code and issues",
+  "\u5982\u679C Rakkan \u5BF9\u4F60\u6709\u7528\uFF0C\u6B22\u8FCE\u5728 GitHub \u4E0A\u70B9\u4E2A Star\u3002": "If Rakkan is useful to you, a star on GitHub is welcome.",
   "\u6B63\u5728\u626B\u63CF\u5E93\u4E2D\u7684\u7B14\u8BB0\u2026": "Scanning the notes in the vault\u2026",
   "\u5E93\u4E2D\u6CA1\u6709\u542B Rakkan \u6807\u8BB0\u7684\u7B14\u8BB0\u3002": "No note in the vault has Rakkan markers.",
   "\u79FB\u9664\u540E\u4FEE\u6539\u8FC7\u7684\u7B14\u8BB0\uFF0C\u6807\u8BB0\u5C06\u6C38\u4E45\u4E22\u5931\u3002": "The markers of a note changed after removal are lost permanently.",

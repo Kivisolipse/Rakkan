@@ -30,3 +30,5 @@ export { signRevision } from "./sign";
 export type { Rejected, Signed } from "./sign";
 export { clarifications, clarifyOptions, clarifyQuote, insertQuote, nextMixedQuote, quoteAt, quotesOf } from "./clarify";
 export type { Clarification, ClarifyOptions, ClarifyRefusal, QuoteRef } from "./clarify";
+export { applyEdits, criticsOf, parseThreads, resolveEdits, resolveSuggestions, sha1Hex, stripThreads, suggestRevision, suggestionsOf, threadId, threadsOf } from "./threads";
+export type { AnchorOwner, Message, ResolveOptions, Suggested, Suggestion, TextEdit, Thread, ThreadStatus } from "./threads";

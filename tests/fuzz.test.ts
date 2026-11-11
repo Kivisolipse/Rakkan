@@ -7,7 +7,7 @@ import fc from "fast-check";
 import MarkdownIt from "markdown-it";
 import texmath from "markdown-it-texmath";
 import { describe, expect, it } from "vitest";
-import { atomicRanges, clarifications, clarifyQuote, exportPlain, parse, Parser, keyFromName, quotesOf, quoteText, signRevision, stripMarkers, type ParseResult, type Segment } from "../src/core";
+import { atomicRanges, clarifications, clarifyQuote, exportPlain, parse, Parser, keyFromName, quotesOf, quoteText, resolveSuggestions, signRevision, stripMarkers, stripThreads, suggestRevision, type ParseResult, type Segment } from "../src/core";
 import { scanInline } from "../src/core/inline";
 import { indexAt } from "../src/core/parse";
 import { quoteMarkdown } from "../src/core/quote";
@@ -592,7 +592,7 @@ const CONTEXTS: Record<string, [string, string]> = {
 };
 
 describe("P4 escapes", () => {
-  // `\&&` (or `\@@`) must act exactly like `\--`: same roles and owners everywhere else.
+  // `\&&` (or `\@@`) must act exactly like `\**`: same roles and owners everywhere else.
   it(
     "an escaped pair is not a marker and changes nothing around it",
     () =>
@@ -604,8 +604,8 @@ describe("P4 escapes", () => {
           const [pre, post] = CONTEXTS[ctx];
           const a = pre + l.slice(0, p) + esc + l.slice(p) + post;
           // The control is an escaped punctuation mark and a plain one, as in `\&&`: letters would change what
-          // comes next (a bare URL only starts after a non-word character).
-          const b = pre + l.slice(0, p) + "\\--" + l.slice(p) + post;
+          // comes next (a bare URL only starts after a non-word character). Not `-`, which can close CriticMarkup's `{--`.
+          const b = pre + l.slice(0, p) + "\\**" + l.slice(p) + post;
           const ra = parse(a);
           const rb = parse(b);
           for (let i = 0; i < a.length; i++) {
@@ -812,6 +812,45 @@ function visibleAuthors(r: ParseResult, from: number, to: number) {
 }
 // Whitespace may move outside markers: it is nobody's.
 const sig = (xs: ReturnType<typeof visibleAuthors>) => xs.map((x) => (/\s/.test(x.ch) ? x.ch : `${x.ch}${x.kind}${x.key ?? ""}${x.explicit ? "!" : ""}`)).join("|");
+
+// ── P7: suggestions ───────────────────────────────────────────────────────
+
+describe("P7 suggestions", () => {
+  const stats = { written: 0, multiline: 0, unwritable: 0 };
+  it(
+    "accept to what signing writes, reject to the original, and read as the original once threads are stripped",
+    async () => {
+      await fc.assert(
+        prop(A.doc(8), fc.nat(), fc.nat(3), A.insertion, (o, n, del, x) => {
+          const a = stripMarkers(parse(o));
+          const cuts = boundaries(a.text);
+          const p = cuts[n % cuts.length];
+          // An insertion, a deletion of the next few words, or both.
+          const q = cuts[Math.min(cuts.length - 1, (n % cuts.length) + del)];
+          const rev = a.text.slice(0, p) + (del === 3 ? "" : x) + a.text.slice(q);
+          fc.pre(rev !== a.text);
+          const s = suggestRevision(o, rev, MODEL);
+          if (!s.ok) {
+            stats[s.reason]++;
+            return;
+          }
+          stats.written++;
+          expect(s.accepted).toBe(signRevision(o, rev, MODEL).text);
+          // suggestRevision checks its own; resolving them all is the same when the note had none. (Not one with
+          // a `{` at all: an edit can turn a fence line into prose, where its `{++…++}` is a suggestion.)
+          if (o.includes("{")) return;
+          expect(resolveSuggestions(s.text, true, { history: false })).toBe(s.accepted);
+          expect(resolveSuggestions(s.text, false, { history: false })).toBe(o);
+          // And it reads, for others, as it did before the suggestions.
+          expect(stripThreads(s.text)).toBe(o);
+        }),
+        A.params(),
+      );
+      console.log(`P7 suggestions: ${JSON.stringify(stats)}`);
+    },
+    TIMEOUT,
+  );
+});
 
 describe("P5 Clarify quote", () => {
   it(

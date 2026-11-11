@@ -24,6 +24,9 @@ describe("fixed: parse stays fast on long lines", () => {
     ["link destinations without a closer", "]("],
     ["closing quote marks with cites and no opening mark", "」[@k]"],
     ["many quotes with markers inside", "「&&」[@k]"],
+    ["CriticMarkup messages without a closer", "{>>a "],
+    ["CriticMarkup suggestions without a closer", "{~~a~>b "],
+    ["CriticMarkup highlights undone by a code span", "{==`a==}` "],
   ];
   for (const [name, unit] of cases) {
     it(name, () => {
@@ -148,6 +151,24 @@ ${quoteText("结束 %% 读数", "lock")}
 
 后文`);
     expect(o.map((x) => x.split(":")[0])).toEqual(["H", "Q@heater", "Q@lock", "H"]);
+  });
+});
+
+describe("fixed: CriticMarkup in quoteText's default output", () => {
+  // A message in quoted text was read as one: hidden, and no one's.
+  it("keeps a quoted {>>…<<} the source's", () => {
+    expect(isolated(quoteText("{>><<}", "a"), "a")).toBe(true);
+    expect(isolated(quoteText("a {>><<} b", "a"), "a")).toBe(true);
+  });
+
+  // The `{` was escaped, but the bare URL before it stopped at the `{` all the same, and took the backslash.
+  it("keeps a quoted {>>…<<} after a bare URL the source's", () => {
+    expect(isolated(quoteText("https://x.y/@@{>><<}", "a"), "a")).toBe(true);
+  });
+
+  // In raw HTML a backslash shows: an opener with no closer, which the parser reads as text anyway, is left alone.
+  it("leaves an opener without a closer as it is", () => {
+    expect(quoteText("> \t<!--{--的", "a")).not.toContain(`${B}{`);
   });
 });
 

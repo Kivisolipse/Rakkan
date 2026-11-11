@@ -156,6 +156,7 @@ export const en: Record<string, string> = {
 
   // diagnostics from the parser
   "署名标记被公式吞没：此处的 $ 可能是金额，请写作 \\$": "The markers were swallowed by a formula: this $ may be a price; write it as \\$",
+  "留言的 {>> 在这一行没有 <<} 收尾，按原样显示": "This comment's {>> has no <<} on the same line, so it shows as written",
   "上一个 AI 块缺少结尾 &&，已在此处结束": "The previous AI block has no closing &&; it ends here",
   "此 && 之前没有带署名的开头，按原样显示": "This && has no signed opening before it; shown as is",
   "代码围栏未闭合：其后的署名标记全部失效": "The code fence is never closed: every marker after it is ignored",

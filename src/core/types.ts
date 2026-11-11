@@ -86,7 +86,8 @@ export type DiagnosticCode =
   | "unclosed-block"
   | "blank-line"
   | "math-swallow"
-  | "mixed-quote";
+  | "mixed-quote"
+  | "comment-unclosed";
 
 export interface Diagnostic {
   from: number;
