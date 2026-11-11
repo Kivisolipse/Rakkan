@@ -444,6 +444,22 @@ interface Aligned {
   pairS: Int32Array;
 }
 
+/** Autolinks `<https://…>`, angle brackets included: a suggestion takes one whole, or it stops being a link. */
+function autolinksOf(r: ParseResult): Range[] {
+  const out: Range[] = [];
+  for (let n = 0; n < r.lines.length; n++) {
+    const c = r.lineContexts[n];
+    if (c.mode !== "prose") continue;
+    const from = r.lines[n].from + c.prefix;
+    const content = r.text.slice(from, r.lines[n].to);
+    if (!content.includes("<")) continue;
+    for (const k of scanInline(content, { ampLen: c.ampLen, atLen: c.atLen, prose: true, inComment: c.inComment }).skips) {
+      if (k.type === "url" && content[k.from - 1] === "<" && content[k.to] === ">") out.push({ from: from + k.from - 1, to: from + k.to + 1 });
+    }
+  }
+  return out;
+}
+
 /**
  * signRevision's own diff between `O` and `S` (character by character in CJK, word by word in Latin text),
  * widened so that no stretch splits a span or quote with its markers and cite, a message or suggestion
@@ -468,6 +484,7 @@ function align(O: string, S: string): Aligned {
           ]
         : [{ from: c.from, to: c.to }],
     ),
+    ...autolinksOf(r),
   ];
   const atomsO = atoms(parse(O));
   const atomsS = atoms(parse(S));

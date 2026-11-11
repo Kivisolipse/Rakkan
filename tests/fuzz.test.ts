@@ -855,6 +855,52 @@ describe("P7 suggestions", () => {
     },
     TIMEOUT,
   );
+
+  // Inline code and links go into a suggestion whole: a change inside one keeps both invariants.
+  const ATOM_PIECES = [
+    "的", "字", "word", "温度", " ", " ", "。",
+    "&&模型&&[@gpt-5]", "&&AI 的字&&[@claude-opus-5-5]", "@@人@@",
+    "`npm test`", "`a + b`", "`&&`", "``x ` y``",
+    "[文档](https://a.example/x)", "[t](https://x.y/&&)", "https://b.example/p?q=1", "[&&模型&&[@gpt-5]](https://c.example/d)", "<https://e.example/f>",
+  ];
+  const ATOM_RE = /``[^`]+``|`[^`]+`|\]\([^)\s]*\)|<https?:\/\/[^>\s]*>|https?:\/\/[^\s)<>]+/g;
+  const atomLine = fc.array(fc.constantFrom(...ATOM_PIECES), { minLength: 1, maxLength: 8 }).map((ps) => ps.join(""));
+  const atomStats = { written: 0, direct: 0, multiline: 0, unwritable: 0, unmarked: 0 };
+  it(
+    "takes a change inside inline code or a link: accept to what signing writes, reject to the original",
+    async () => {
+      await fc.assert(
+        prop(fc.array(atomLine, { minLength: 1, maxLength: 3 }), fc.nat(), fc.nat(), fc.boolean(), A.insertion, (lines, n, m, del, x) => {
+          const o = lines.join("\n");
+          const a = stripMarkers(parse(o));
+          const atoms = [...a.text.matchAll(ATOM_RE)].map((h) => ({ from: h.index!, to: h.index! + h[0].length }));
+          fc.pre(atoms.length > 0);
+          const at = atoms[n % atoms.length];
+          fc.pre(at.to - at.from > 2);
+          // Somewhere strictly inside the atom: a character goes, or new ones come in.
+          const p = at.from + 1 + (m % (at.to - at.from - 2));
+          const rev = del ? a.text.slice(0, p) + a.text.slice(p + 1) : a.text.slice(0, p) + x + a.text.slice(p);
+          fc.pre(rev !== a.text);
+          const s = suggestRevision(o, rev, MODEL);
+          if (!s.ok) {
+            atomStats[s.reason]++;
+            return;
+          }
+          atomStats.written++;
+          if (s.direct) atomStats.direct++;
+          expect(s.accepted).toBe(signRevision(o, rev, MODEL).text);
+          if (!s.direct) expect(s.rejected).toBe(o);
+          expect(resolveSuggestions(s.text, true, { history: false })).toBe(s.accepted);
+          expect(resolveSuggestions(s.text, false, { history: false })).toBe(s.rejected);
+          expect(stripThreads(s.text)).toBe(s.rejected);
+        }),
+        A.params(),
+      );
+      console.log(`P7 suggestions in code and links: ${JSON.stringify(atomStats)}`);
+      expect(atomStats.written).toBeGreaterThan(0);
+    },
+    TIMEOUT,
+  );
 });
 
 describe("P5 Clarify quote", () => {

@@ -3,7 +3,6 @@
 // directly or as suggestions by who wrote the words (threads §2, §3).
 
 import type { Author } from "./authors";
-import { scanInline } from "./inline";
 import { parse } from "./parse";
 import { signRevision } from "./sign";
 import { stripMarkers } from "./strip";
@@ -144,12 +143,12 @@ export type EditOutcome =
   | { outcome: "failed"; kind: FailKind; message: string };
 
 /**
- * Why an edit failed: multiline (a line break added or removed in a person's words), code or link (a
- * change in code or a link's URL, where a suggestion would break what it suggests in), unwritable (where
- * a suggestion can't be read: a comment, the frontmatter), unmarked (Rakkan can't mark it as the
- * agent's), or not-found / ambiguous (oldText is not in the note once).
+ * Why an edit failed: multiline (a line break added or removed in a person's words), code (a change in a
+ * code block; inline code and links go into a suggestion whole), unwritable (where a suggestion can't be
+ * read: a comment, the frontmatter), unmarked (Rakkan can't mark it as the agent's), or not-found /
+ * ambiguous (oldText is not in the note once).
  */
-export type FailKind = SuggestFailure | "code" | "link" | "not-found" | "ambiguous";
+export type FailKind = SuggestFailure | "code" | "not-found" | "ambiguous";
 
 export interface ReplyOptions {
   /** The name the agent signs messages with: a key of the author book. */
@@ -171,8 +170,7 @@ export type Replied =
 const FAILURE_HINT: Record<FailKind, string> = {
   multiline:
     "it adds or removes a line break in words a person wrote, which a suggestion can't hold. Split it into edits within one line each, or say it in your reply",
-  code: "it changes code a person wrote, which a suggestion would break. Say it in your reply instead",
-  link: "it changes the URL of a link a person wrote, which a suggestion would break. Say it in your reply instead",
+  code: "it changes a code block a person wrote, where a suggestion can't go. Say it in your reply instead",
   unwritable: "it falls where a suggestion can't be read (a comment, the frontmatter). Say it in your reply instead",
   unmarked: "Rakkan can't mark it as yours (a quote, code without a declaration, a link with two authors' words). Say it in your reply instead",
   "not-found": "",
@@ -193,32 +191,20 @@ function aiWords(r: ParseResult, from: number, to: number): boolean {
   return any;
 }
 
-/** Whether changing `a` into `b` touches code or a link's URL in `a`: the part that differs, or the point it goes in. */
-function guarded(a: string, b: string): "code" | "link" | null {
+/** Whether changing `a` into `b` touches a code block: the part that differs, or the point it goes in. */
+function inCodeBlock(a: string, b: string): boolean {
   let p = 0;
   while (p < a.length && p < b.length && a[p] === b[p]) p++;
   let q = 0;
   while (q < a.length - p && q < b.length - p && a[a.length - 1 - q] === b[b.length - 1 - q]) q++;
   const from = p;
   const to = a.length - q;
-  const hit = (x: number, y: number) => (from < to ? from < y && x < to : x < from && from < y);
   const r = parse(a);
-  for (let n = 0; n < r.lines.length; n++) {
-    const line = r.lines[n];
-    if (line.to < from || line.from > Math.max(to, from + 1)) continue;
+  return r.lines.some((line, n) => {
     const c = r.lineContexts[n];
-    if (c.mode === "code" || c.codeFence !== undefined) {
-      if (hit(line.from, line.to + 1)) return "code";
-      continue;
-    }
-    if (c.mode !== "prose") continue;
-    const at = line.from + c.prefix;
-    const scan = scanInline(r.text.slice(at, line.to), { ampLen: c.ampLen, atLen: c.atLen, prose: true, inComment: c.inComment });
-    for (const k of scan.skips) {
-      if ((k.type === "code" || k.type === "url") && hit(at + k.from, at + k.to)) return k.type === "code" ? "code" : "link";
-    }
-  }
-  return null;
+    if (c.mode !== "code" && c.codeFence === undefined) return false;
+    return from < to ? from <= line.to && line.from < to : line.from <= from && from <= line.to;
+  });
 }
 
 /**
@@ -263,9 +249,8 @@ export function replyTo(note: string, id: string, o: ReplyOptions): Replied {
       doc = signed.text;
       continue;
     }
-    const guard = guarded(doc, revised);
-    if (guard) {
-      outcomes.push({ outcome: "failed", kind: guard, message: FAILURE_HINT[guard] });
+    if (inCodeBlock(doc, revised)) {
+      outcomes.push({ outcome: "failed", kind: "code", message: FAILURE_HINT.code });
       failed = true;
       continue;
     }

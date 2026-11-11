@@ -220,7 +220,7 @@ const RAKKAN_TOOLS = [
     name: "rakkan_reply",
     title: "Reply in a thread (Rakkan)",
     description:
-      "Reply in a comment thread from rakkan_threads: your text goes at the end of the thread as `{>>name: text<<}`. Edits change the note too: words an AI wrote change directly, and a person's words get suggestions (`{~~old~>new~~}`) for them to accept or reject. A suggestion stays within a line and can't change code or a link's URL, so such an edit fails and nothing is written; the result says which kind each failed edit is: split it into edits within one line, or say it in your text." +
+      "Reply in a comment thread from rakkan_threads: your text goes at the end of the thread as `{>>name: text<<}`. Edits change the note too: words an AI wrote change directly, and a person's words get suggestions (`{~~old~>new~~}`) for them to accept or reject. A suggestion stays within a line and outside code blocks (inline code and a link go into it whole), so an edit that breaks a person's line or changes a code block fails and nothing is written; the result says which kind each failed edit is: split it into edits within one line, or say it in your text." +
       (keepHuman ? " Human-written text cannot be changed directly here." : " With direct, a person's words change directly too; use it only when they asked for that."),
     inputSchema: {
       type: "object",
@@ -467,7 +467,7 @@ function outcomeLine(e: EditOutcome, i: number): string {
 }
 
 async function notify(who: string, path: string, reply: string): Promise<void> {
-  for (const url of notifyUrls({ templates: notifyTemplates, body: notifyBody, vaultName }, who, path, reply)) {
+  for (const url of notifyUrls({ templates: notifyTemplates, body: notifyBody, vaultName, roots: vaultName ? await allowedDirs().catch(() => []) : [] }, who, path, reply)) {
     try {
       const res = await fetch(url);
       if (!res.ok) process.stderr.write(`rakkan-mcp: notify returned ${res.status}\n`);

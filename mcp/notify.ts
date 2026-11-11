@@ -9,6 +9,8 @@ export interface NotifyOptions {
   body?: "name" | "full";
   /** The Obsidian vault's name, for an obsidian:// link in {url}. Without it {url} is empty. */
   vaultName?: string;
+  /** The wrapped server's allowed directories: the note's path in the vault is taken from the one holding it. */
+  roots?: string[];
 }
 
 const FULL_CHARS = 100;
@@ -19,11 +21,22 @@ export function noteName(path: string): string {
   return last.replace(/\.md$/i, "");
 }
 
-/** The note's path in the vault: after the folder named like the vault if the path has one, without `.md`. */
-export function vaultPath(path: string, vaultName: string): string {
-  const parts = path.split(/[\\/]+/).filter(Boolean);
-  const at = parts.lastIndexOf(vaultName);
-  return (at >= 0 ? parts.slice(at + 1) : parts).join("/").replace(/\.md$/i, "");
+const segments = (p: string) => p.split(/[\\/]+/).filter(Boolean);
+/** A drive letter compares without case (`D:` and `d:`). */
+const same = (a: string, b: string) => a === b || (/^[A-Za-z]:$/.test(a) && a.toLowerCase() === b.toLowerCase());
+
+/**
+ * The note's path in the vault, without `.md`: relative to the allowed directory that holds it (the
+ * deepest, when several do). A relative path, or one in none of them, is taken as it is.
+ */
+export function vaultPath(path: string, roots: string[] = []): string {
+  const parts = segments(path);
+  let best = 0;
+  for (const root of roots) {
+    const rs = segments(root);
+    if (rs.length > best && rs.length < parts.length && rs.every((x, i) => same(x, parts[i]))) best = rs.length;
+  }
+  return parts.slice(best).join("/").replace(/\.md$/i, "");
 }
 
 /** The URLs to GET after `who` replied in `path` with `reply`. */
@@ -34,7 +47,7 @@ export function notifyUrls(o: NotifyOptions, who: string, path: string, reply: s
   const vars: Record<string, string> = {
     title: `${who} replied to a comment`,
     body: o.body === "full" ? `${name}: ${excerpt}` : name,
-    url: o.vaultName ? `obsidian://open?vault=${encodeURIComponent(o.vaultName)}&file=${encodeURIComponent(vaultPath(path, o.vaultName))}` : "",
+    url: o.vaultName ? `obsidian://open?vault=${encodeURIComponent(o.vaultName)}&file=${encodeURIComponent(vaultPath(path, o.roots))}` : "",
   };
   return o.templates.map((tpl) => tpl.replace(/\{(title|body|url)\}/g, (_, k: string) => encodeURIComponent(vars[k])));
 }

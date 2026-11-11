@@ -89,20 +89,36 @@ describe("rakkan_reply", () => {
     expect(r.ok && r.edits).toEqual([{ outcome: "suggested", suggestions: 2, direct: 0, unhighlighted: 0 }]);
   });
 
-  it("refuses a line break in a person's words, code and a link's URL, says which kind each edit is, and writes nothing", () => {
-    const note = "第一行。\n第二行跑 `npm test` 看[文档](https://a.example/x)，或[说明](https://b.example)。{>>@Claude 改<<}";
+  it("refuses a line break in a person's words and a code block, says which kind each edit is, and writes nothing", () => {
+    const note = "第一行。\n第二行跑 `npm test` 看[文档](https://a.example/x)。{>>@Claude 改<<}\n\n```\nnpm ci\n```";
     const r = replyTo(note, idOf(note), {
       ...O,
       edits: [
         { oldText: "第一行。\n第二行", newText: "第一行。第二行" },
         { oldText: "npm test", newText: "npm run test" },
-        { oldText: "https://a.example/x", newText: "https://a.example/y" },
-        { oldText: "说明", newText: "介绍" },
+        { oldText: "npm ci", newText: "npm install" },
         { oldText: "没有的话", newText: "x" },
       ],
     });
     expect(r.ok).toBe(false);
-    expect(r.edits.map((e) => (e.outcome === "failed" ? e.kind : e.outcome))).toEqual(["multiline", "code", "link", "suggested", "not-found"]);
+    expect(r.edits.map((e) => (e.outcome === "failed" ? e.kind : e.outcome))).toEqual(["multiline", "suggested", "code", "not-found"]);
+  });
+
+  it("puts inline code and a link into a suggestion whole", () => {
+    const note = "跑 `npm test` 看[文档](https://a.example/x)。{>>@Claude 改<<}";
+    const r = replyTo(note, idOf(note), {
+      ...O,
+      edits: [
+        { oldText: "npm test", newText: "npm run test" },
+        { oldText: "https://a.example/x", newText: "https://a.example/y" },
+      ],
+    });
+    expect(r.ok && r.text).toBe(
+      "跑 {~~`npm test`~>&&`npm run test`&&[@claude-opus-5-5]~~} 看{~~[文档](https://a.example/x)~>&&[文档](https://a.example/y)&&[@claude-opus-5-5]~~}。{>>@Claude 改<<}{>>Claude: 改好了<<}",
+    );
+    const auto = "见 <https://e.example/f>。{>>@Claude 改<<}";
+    const r2 = replyTo(auto, idOf(auto), { ...O, edits: [{ oldText: "/f", newText: "/g" }] });
+    expect(r2.ok && r2.text.startsWith("见 {~~<https://e.example/f>~>")).toBe(true);
   });
 
   it("makes a line break in AI words directly", () => {
@@ -145,15 +161,20 @@ describe("--notify", () => {
 
   it("adds the start of the reply with full, and an obsidian link with the vault's name", () => {
     const long = "字".repeat(150);
-    const [u] = notifyUrls({ templates: ["{body}|{url}"], body: "full", vaultName: "My Vault" }, "Claude", "C:\\notes\\My Vault\\dir\\a.md", long);
+    const roots = ["D:\\Sync\\Notes"];
+    const [u] = notifyUrls({ templates: ["{body}|{url}"], body: "full", vaultName: "My Vault", roots }, "Claude", "d:\\Sync\\Notes\\dir\\a.md", long);
     const [body, url] = u.split("|").map(decodeURIComponent);
     expect(body).toBe(`a: ${"字".repeat(99)}…`);
     expect(url).toBe("obsidian://open?vault=My%20Vault&file=dir%2Fa");
   });
 
-  it("names and places notes", () => {
+  it("takes the note's path from the allowed directory that holds it, never from folder names", () => {
     expect(noteName("x/y/z.md")).toBe("z");
-    expect(vaultPath("/home/me/V/a/b.md", "V")).toBe("a/b");
-    expect(vaultPath("a/b.md", "V")).toBe("a/b");
+    const roots = ["/home/me/Vault", "/home/me/Vault/sub", "/srv/other"];
+    expect(vaultPath("/home/me/Vault/a/b.md", roots)).toBe("a/b");
+    expect(vaultPath("/home/me/Vault/sub/c.md", roots)).toBe("c");
+    expect(vaultPath("/srv/other/Vault/d.md", roots)).toBe("Vault/d");
+    expect(vaultPath("/home/me/Vaults/e.md", roots)).toBe("home/me/Vaults/e");
+    expect(vaultPath("a/b.md", roots)).toBe("a/b");
   });
 });
