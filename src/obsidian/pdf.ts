@@ -8,7 +8,7 @@
 //   - ask the app's main process to print that window to a file.
 
 import { Component, MarkdownRenderer, Modal, normalizePath, Notice, Platform, Setting, type App, type MarkdownPostProcessorContext, type TFile } from "obsidian";
-import { exportPlain, parse, splitSections, type ParseResult } from "../core";
+import { exportPlain, parse, splitSections, stripThreads, type ParseResult } from "../core";
 import { colorCss, colorVars, type ColorSettings } from "../cm6/colors";
 import { processSection, type ReadingDeps } from "./reading";
 import { t } from "../i18n";
@@ -233,7 +233,9 @@ function openPrintWindow(title: string, visible = false, width = 900): Window | 
 const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 
 /** Render the note into `into`, the way the reading view would show it. */
-async function renderNote(app: App, file: TFile, text: string, o: PdfOptions, into: HTMLElement, owner: Component, deps: PdfDeps) {
+async function renderNote(app: App, file: TFile, note: string, o: PdfOptions, into: HTMLElement, owner: Component, deps: PdfDeps) {
+  // Threads stay out of a PDF, and open suggestions read as the original.
+  const text = stripThreads(note);
   if (o.includeName) into.createEl("h1", { text: file.basename });
   if (o.content === "plain") {
     const holder = into.createDiv("rk-export");

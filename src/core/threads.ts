@@ -396,6 +396,20 @@ export function resolveSuggestions(text: string, accept: boolean, opts: ResolveO
   return resolve(text, accept, opts).text;
 }
 
+/** For each character of the note, whether stripThreads leaves it out (1) or keeps it (0). */
+export function threadMask(r: ParseResult): Uint8Array {
+  const drop = new Uint8Array(r.text.length);
+  for (const c of criticsOf(r)) {
+    if (c.type === "comment" || c.type === "add") drop.fill(1, c.from, c.to);
+    else {
+      const keep = c.text ?? c.old!;
+      drop.fill(1, c.from, keep.from);
+      drop.fill(1, keep.to, c.to);
+    }
+  }
+  return drop;
+}
+
 /**
  * The note as it reads for others (§2.3): every message and record left out, `{==` `==}` dropped around
  * the words they mark, and suggestions not yet decided read as rejected, so words the person did not accept

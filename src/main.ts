@@ -1,7 +1,7 @@
 import { editorLivePreviewField, getLanguage, MarkdownView, MenuItem, normalizePath, Notice, Plugin, TFile, type Component, type Editor, type Menu } from "obsidian";
 import { ChangeSet } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { diffChanges, insertQuote, Parser, parseAuthor, quoteText, setBookColor, signRevision, trimPaste, type Author, type ParseResult } from "./core";
+import { diffChanges, insertQuote, Parser, parseAuthor, quoteText, setBookColor, signRevision, suggestionsOf, trimPaste, type Author, type ParseResult } from "./core";
 import { parseField, rakkanEditor, refreshEffect } from "./cm6/editor";
 import { STYLES, type StyleSettings } from "./cm6/resolve";
 import { processSection } from "./obsidian/reading";
@@ -22,6 +22,7 @@ import { RestoreArchiveModal, StripVaultModal } from "./obsidian/stripvault";
 import { publishCss, writePublishCss } from "./obsidian/publish";
 import { fixBlankLines, insertBlock, markSelection, pasteAsAI, stripSelection } from "./obsidian/commands";
 import { clarifyAtCursor, gotoNextMixedQuote } from "./obsidian/clarify";
+import { composeTo, inSuggestion, inThread, replyHere, resolveInNote } from "./obsidian/threads";
 import { setLanguage, t } from "./i18n";
 
 const cmOf = (editor: Editor) => (editor as unknown as { cm?: EditorView }).cm ?? null;
@@ -280,6 +281,40 @@ export default class RakkanPlugin extends Plugin {
       },
     });
     this.addCommand({
+      id: "compose-message",
+      name: t("留言给…"),
+      editorCallback: withView((view) => this.pickRecipient(view)),
+    });
+    const inView = (test: (view: EditorView) => boolean, fn: (view: EditorView) => void) => (checking: boolean, editor: Editor) => {
+      const view = cmOf(editor);
+      if (!view || !test(view)) return false;
+      if (!checking) fn(view);
+      return true;
+    };
+    this.addCommand({
+      id: "reply-thread",
+      name: t("回复这串"),
+      editorCheckCallback: inView(inThread, (view) => replyHere(this.app, view)),
+    });
+    this.addCommand({
+      id: "accept-suggestion",
+      name: t("接受这条建议"),
+      editorCheckCallback: inView(inSuggestion, (view) => resolveInNote(view, true, "here", this.settings.keepHistory)),
+    });
+    this.addCommand({
+      id: "reject-suggestion",
+      name: t("拒绝这条建议"),
+      editorCheckCallback: inView(inSuggestion, (view) => resolveInNote(view, false, "here", this.settings.keepHistory)),
+    });
+    this.addCommand({
+      id: "accept-all-suggestions",
+      name: t("接受本篇所有建议"),
+      editorCheckCallback: inView(
+        (view) => suggestionsOf(view.state.field(parseField)).length > 0,
+        (view) => resolveInNote(view, true, "all", this.settings.keepHistory),
+      ),
+    });
+    this.addCommand({
       id: "show-diagnostics",
       name: t("查看提醒"),
       callback: () => {
@@ -293,6 +328,21 @@ export default class RakkanPlugin extends Plugin {
   private markAs(view: EditorView, owner: "ai" | "human") {
     const skipped = markSelection(view, owner, this.settings.defaultSignature);
     if (skipped) new Notice(t("{n} 行含引用或代码，未作改动", { n: skipped }));
+  }
+
+  /** The AI authors a message can go to: the book's and the note's. */
+  private agents(): Author[] {
+    return Object.values(this.allAuthors()).filter((a) => a.kind === "ai");
+  }
+
+  /** 留言给…: an AI author, or a note to oneself (the empty key). */
+  private pickRecipient(view: EditorView) {
+    new AuthorPickerModal(
+      this.app,
+      { authors: () => this.agents() },
+      (key) => composeTo(this.app, view, key || null, this.allAuthors()[key]?.name ?? key),
+      t("给自己备注"),
+    ).open();
   }
 
   private clarifyQuote(view: EditorView) {
@@ -366,7 +416,8 @@ export default class RakkanPlugin extends Plugin {
   private buildMenu(menu: Menu, editor: Editor) {
     const view = cmOf(editor);
     if (!view) return;
-    const entries: Array<{ title: string; icon: string; run: () => void }> = [];
+    type Entry = { title: string; icon: string; run: () => void; children?: Entry[] };
+    const entries: Entry[] = [];
     if (!view.state.selection.main.empty) {
       entries.push(
         { title: t("标记为 AI 生成"), icon: "bot", run: () => this.markAs(view, "ai") },
@@ -374,6 +425,26 @@ export default class RakkanPlugin extends Plugin {
         { title: t("粘贴修改"), icon: "diff", run: () => this.pasteEdits(view) },
         { title: t("移除选区的标记"), icon: "eraser", run: () => stripSelection(view) },
       );
+    }
+    // Messages and suggestions (threads).
+    entries.push({
+      title: t("留言给…"),
+      icon: "message-circle",
+      run: () => this.pickRecipient(view),
+      children: [
+        ...this.agents().map((a) => ({ title: a.name ?? a.key, icon: "message-circle", run: () => composeTo(this.app, view, a.key, a.name ?? a.key) })),
+        { title: t("给自己备注"), icon: "sticky-note", run: () => composeTo(this.app, view, null, "") },
+      ],
+    });
+    if (inThread(view)) entries.push({ title: t("回复这串"), icon: "message-circle", run: () => replyHere(this.app, view) });
+    if (inSuggestion(view)) {
+      entries.push(
+        { title: t("接受这条建议"), icon: "check", run: () => resolveInNote(view, true, "here", this.settings.keepHistory) },
+        { title: t("拒绝这条建议"), icon: "x", run: () => resolveInNote(view, false, "here", this.settings.keepHistory) },
+      );
+    }
+    if (suggestionsOf(view.state.field(parseField)).length) {
+      entries.push({ title: t("接受本篇所有建议"), icon: "check-check", run: () => resolveInNote(view, true, "all", this.settings.keepHistory) });
     }
     entries.push(
       { title: t("粘贴为 AI 生成"), icon: "clipboard-paste", run: () => void this.pasteAsAIFromClipboard(view) },
@@ -387,13 +458,29 @@ export default class RakkanPlugin extends Plugin {
     const hasSubmenu = typeof (MenuItem.prototype as unknown as { setSubmenu?: unknown }).setSubmenu === "function";
     if (!hasSubmenu) {
       menu.addSeparator();
-      for (const e of entries) menu.addItem((i) => i.setTitle(`Rakkan · ${e.title}`).setIcon(e.icon).onClick(e.run));
+      for (const e of entries) {
+        // Without submenus, a choice of recipient is one item each.
+        for (const c of e.children ?? [e]) {
+          const title = e.children ? `${t("留言给")} ${c.title}` : c.title;
+          menu.addItem((i) => i.setTitle(`Rakkan · ${title}`).setIcon(c.icon).onClick(c.run));
+        }
+      }
       return;
     }
     menu.addItem((item) => {
       item.setTitle("Rakkan").setIcon("stamp").setSection("rakkan");
       const sub = (item as unknown as { setSubmenu(): Menu }).setSubmenu();
-      for (const e of entries) sub.addItem((i) => i.setTitle(e.title).setIcon(e.icon).onClick(e.run));
+      for (const e of entries) {
+        sub.addItem((i) => {
+          i.setTitle(e.title).setIcon(e.icon);
+          if (!e.children) {
+            i.onClick(e.run);
+            return;
+          }
+          const inner = (i as unknown as { setSubmenu(): Menu }).setSubmenu();
+          for (const c of e.children) inner.addItem((j) => j.setTitle(c.title).setIcon(c.icon).onClick(c.run));
+        });
+      }
     });
   }
 

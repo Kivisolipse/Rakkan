@@ -12,6 +12,7 @@ import { signatureFamily, signatureLabel } from "./signature";
 import { stripMarkers, type Stripped } from "./strip";
 import type { Attr, Block, InlineSpan, ParseResult } from "./types";
 import { parse } from "./parse";
+import { stripThreads } from "./threads";
 
 export interface PlainOptions {
   /** Display name for a `[@key]` author, when known. */
@@ -22,10 +23,12 @@ const CITE_LINE = /^[ \t]*(?:>[ \t]?)+\[@([^\]\s]+)\][ \t]*$/;
 
 /**
  * The note without any Rakkan syntax. The `[@key]` line that ends a cited
- * blockquote is the source of the quote, so it stays as `— name`.
+ * blockquote is the source of the quote, so it stays as `— name`. Like every
+ * export for others to read, it leaves out the threads and reads open
+ * suggestions as the original (stripThreads).
  */
 export function exportPlain(text: string, opts: PlainOptions = {}): string {
-  return plainWithMap(text, opts).text;
+  return plainWithMap(stripThreads(text), opts).text;
 }
 
 /**
@@ -196,7 +199,7 @@ export function exportPandoc(text: string, opts: PandocOptions = {}): string {
     const w = who(a.key);
     return `.rk-ai` + attr("author", w.author) + attr("family", w.family);
   };
-  return convert(text, {
+  return convert(stripThreads(text), {
     open: () => "[",
     close: (s) => `]{${classOf(s)}}`,
     quoteCite: () => null,
@@ -227,7 +230,7 @@ const html = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").repla
 export function exportPublish(text: string, opts: PublishOptions): string {
   const describe = (a: Attr, r: ParseResult) => opts.describe(a, r);
   const island = 'class="rk rk-island"';
-  return convert(text, {
+  return convert(stripThreads(text), {
     open: (s, r) => {
       const d = describe(s.attr, r);
       if (s.attr.kind === "human") return `<span ${island}>`;

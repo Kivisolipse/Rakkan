@@ -18,6 +18,8 @@ export interface RakkanSettings extends Omit<StyleSettings, "authors"> {
   hideMarkers: boolean;
   mode: "writing" | "review";
   stripOnCopy: boolean;
+  /** Accepting or rejecting a suggestion leaves `{>>was: …<<}` or `{>>rejected: …<<}` at the end of its thread. */
+  keepHistory: boolean;
   /** Wrap what you type inside AI regions in `@@…@@`. */
   autoAnnotate: boolean;
   /** The "ignore formatting" toggle in Obsidian's search boxes. */
@@ -50,6 +52,7 @@ export const DEFAULT_SETTINGS: RakkanSettings = {
   hideMarkers: true,
   mode: "review",
   stripOnCopy: true,
+  keepHistory: true,
   autoAnnotate: true,
   searchIgnoreFormat: true,
   searchMode: "native",
@@ -408,6 +411,14 @@ export class RakkanSettingTab extends PluginSettingTab {
             r.addToggle((t) =>
               t.setValue(s.stripOnCopy).onChange(async (v) => {
                 s.stripOnCopy = v;
+                await save();
+              }),
+            ),
+          ),
+          row(t("保留修改记录"), t("接受或拒绝建议时，在该留言串末尾追加一条记录：接受记下原文，拒绝记下被拒绝的字。记录不计字数，导出时去除。"), (r) =>
+            r.addToggle((t) =>
+              t.setValue(s.keepHistory).onChange(async (v) => {
+                s.keepHistory = v;
                 await save();
               }),
             ),

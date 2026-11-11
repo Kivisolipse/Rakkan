@@ -13,6 +13,7 @@ import {
   minimalChange,
   rewriteLine,
   stripMarkers,
+  threadMask,
   type Attr,
   type InlineSpan,
   type Owner,
@@ -207,12 +208,21 @@ function ownerAt(r: ParseResult, pos: number): Owner {
   return s && s.from <= pos && s.attr.kind === "ai" ? "ai" : "human";
 }
 
-/** The text of `[from, to)` without markers, and who owns each character. */
+/**
+ * The text of `[from, to)` without markers, and who owns each character. Threads are left out and open
+ * suggestions read as the original, as in every export (stripThreads).
+ */
 export function rangePayload(r: ParseResult, from: number, to: number): ClipPayload {
   const st = stripMarkers(r, from, to);
+  const drop = threadMask(r);
+  let plain = "";
   let owners = "";
-  for (const pos of st.map) owners += ownerAt(r, pos) === "ai" ? "A" : "H";
-  return { plain: st.text, owners };
+  st.map.forEach((pos, i) => {
+    if (pos >= 0 && drop[pos]) return;
+    plain += st.text[i];
+    owners += ownerAt(r, pos) === "ai" ? "A" : "H";
+  });
+  return { plain, owners };
 }
 
 function copyHandler(cfg: RakkanEditorConfig, cut: boolean) {

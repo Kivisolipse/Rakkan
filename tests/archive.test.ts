@@ -10,6 +10,7 @@ import {
   plainHash,
   restoreNote,
   serializeArchive,
+  stripThreads,
   type ArchiveEntry,
 } from "../src/core";
 
@@ -39,14 +40,16 @@ const ALL = [
 ];
 
 describe("archiveNote", () => {
-  it.each(ALL)("%s: the plain note is exportPlain, and the edits give the note back", (_, text) => {
+  // Removing the markers keeps the threads, which are the person's to keep; exportPlain leaves them out.
+  it.each(ALL)("%s: the plain note is exportPlain with its threads, and the edits give the note back", (_, text) => {
     const a = archiveNote(text, { nameOf });
     const lf = text.replace(/\r\n/g, "\n");
     if (!a) {
-      expect(exportPlain(lf, { nameOf })).toBe(lf);
+      expect(exportPlain(lf, { nameOf })).toBe(stripThreads(lf));
       return;
     }
-    expect(a.plain).toBe(exportPlain(lf, { nameOf }));
+    expect(stripThreads(a.plain)).toBe(exportPlain(lf, { nameOf }));
+    expect(a.plain.includes("{>>")).toBe(lf.includes("{>>"));
     expect(applyArchiveEdits(a.plain, a.edits)).toBe(lf);
     expect(restoreNote(a.plain, { path: "x.md", sha256: a.sha256, edits: a.edits })).toBe(lf);
   });

@@ -1730,80 +1730,6 @@ var K = new Uint32Array([
 ]);
 var HOLE = String.fromCharCode(57344);
 
-// src/core/lint.ts
-function active(a, type) {
-  if (a.kind === "quote") return true;
-  if (a.kind === "ai") return type === "at";
-  return !a.explicit && type === "amp";
-}
-function lint(r, authors = {}, extra = []) {
-  const issues = r.diagnostics.map((d) => ({ ...d }));
-  const reported = (from) => r.diagnostics.some((d) => from >= d.from && from < d.to);
-  for (let i = 0; i < r.lines.length; i++) {
-    const c = r.lineContexts[i];
-    if (c.mode === "other") continue;
-    const from = r.lines[i].from + c.prefix;
-    const scan = scanInline(r.text.slice(from, r.lines[i].to), {
-      ampLen: c.ampLen,
-      atLen: c.atLen,
-      prose: c.mode === "prose",
-      inComment: c.inComment
-    });
-    for (const t2 of scan.tokens) {
-      const pos = from + t2.from;
-      const seg = r.segments[indexAt(r.segments, pos)];
-      if (!seg || seg.role === "mark" || reported(pos)) continue;
-      const at = { from: pos, to: from + t2.to, line: i, vars: { mark: r.text.slice(pos, from + t2.to) } };
-      if (active(seg.attr, t2.type)) issues.push({ ...at, code: "unpaired-marker", message: "{mark} \u5728\u8FD9\u4E00\u884C\u6CA1\u6709\u914D\u5BF9\uFF0C\u6309\u539F\u6837\u663E\u793A" });
-      else if (seg.attr.kind === "ai") issues.push({ ...at, code: "inert-marker", message: "AI \u6587\u5B57\u91CC\u7684 {mark} \u4E0D\u662F\u6807\u8BB0\uFF0C\u6309\u539F\u6837\u663E\u793A" });
-      else if (seg.attr.explicit) issues.push({ ...at, code: "inert-marker", message: "\u539F\u521B\u5C9B\u91CC\u7684 {mark} \u4E0D\u662F\u6807\u8BB0\uFF0C\u6309\u539F\u6837\u663E\u793A" });
-      else issues.push({ ...at, code: "inert-marker", message: "{mark} \u53EA\u5728 AI \u6587\u5B57\u548C\u5F15\u7528\u91CC\u6807\u51FA\u4EBA\u5199\u7684\u5B57\uFF0C\u8FD9\u91CC\u6309\u539F\u6837\u663E\u793A" });
-    }
-  }
-  const content = (i) => r.text.slice(r.lines[i].from + r.lineContexts[i].prefix, r.lines[i].to);
-  const ends = (i) => r.lineContexts[i].mode === "other" || /^[ \t]*$|^ {0,3}(?:#{1,6}(?:[ \t]|$)|[-*+][ \t]|\d{1,9}[.)][ \t]|>)/.test(content(i));
-  for (let i = 0; i < r.lines.length; i++) {
-    const c = r.lineContexts[i];
-    if (c.mode === "other") continue;
-    const text = content(i);
-    const scan = scanInline(text, { ampLen: c.ampLen, atLen: c.atLen, prose: c.mode === "prose", inComment: c.inComment });
-    const run = /`+/g;
-    for (let m = run.exec(text); m; m = run.exec(text)) {
-      const at = m.index;
-      if (scan.skips.some((k) => at >= k.from && at < k.to) || text[at - 1] === "\\") continue;
-      let close = -1;
-      for (let j = i + 1; j < r.lines.length && !ends(j); j++) {
-        if (new RegExp(`(?<!\`)\`{${m[0].length}}(?!\`)`).test(content(j))) {
-          close = j;
-          break;
-        }
-      }
-      if (close < 0) continue;
-      const from = r.lines[i].from + c.prefix + at;
-      issues.push({
-        from,
-        to: from + m[0].length,
-        line: i,
-        code: "split-code-span",
-        message: "\u8FD9\u6BB5\u4EE3\u7801\u8DE8\u4E86\u884C\uFF1ARakkan \u4E00\u884C\u4E00\u884C\u8BFB\uFF0C\u770B\u4E0D\u5230\u5B83\uFF0C\u91CC\u9762\u7684\u6807\u8BB0\u7167\u6837\u751F\u6548\u3002\u628A\u5B83\u5199\u5728\u4E00\u884C\u91CC"
-      });
-      i = close - 1;
-      break;
-    }
-  }
-  const seen = /* @__PURE__ */ new Set();
-  for (const s of r.segments) {
-    const key = s.attr.key;
-    if (s.mark !== "cite" || !key || seen.has(key)) continue;
-    seen.add(key);
-    if (key in authors || key in r.definitions) continue;
-    const at = { from: s.from, to: s.to, line: indexAt(r.lines, s.from, true), code: "unknown-key", vars: { key } };
-    if (s.attr.kind !== "ai") issues.push({ ...at, message: "[@{key}] \u6CA1\u6709\u5B9A\u4E49\uFF1A\u5728\u7B14\u8BB0\u672B\u5C3E\u52A0\u4E00\u884C @{key}: \u540D\u5B57 \xB7 \u6765\u6E90\uFF0C\u6216\u5199\u8FDB\u7F72\u540D\u7C3F" });
-    else if (!familyOf(key, extra)) issues.push({ ...at, message: "[@{key}] \u6CA1\u6709\u5B9A\u4E49\uFF0C\u4E5F\u4E0D\u662F\u8BA4\u5F97\u51FA\u7684\u6A21\u578B ID" });
-  }
-  return issues.sort((a, b) => a.from - b.from);
-}
-
 // src/core/sign.ts
 function whoOf(a, r) {
   const w = { owner: a.kind === "ai" ? "ai" : "human" };
@@ -2072,6 +1998,80 @@ function putBack(before, after, a, b, from, signed) {
   for (let k = 0; k < pieces.length; k++) if (reading(out, k) !== reading(pieces[k].r, pieces[k].n)) return whole();
   const moved = (lines) => lines.flatMap((n) => lineOut[n] === void 0 ? [] : [lineOut[n]]);
   return { text, changed: signed.changed, unmarked, rejected, foreign: moved(signed.foreign), tasks: moved(signed.tasks) };
+}
+
+// src/core/lint.ts
+function active(a, type) {
+  if (a.kind === "quote") return true;
+  if (a.kind === "ai") return type === "at";
+  return !a.explicit && type === "amp";
+}
+function lint(r, authors = {}, extra = []) {
+  const issues = r.diagnostics.map((d) => ({ ...d }));
+  const reported = (from) => r.diagnostics.some((d) => from >= d.from && from < d.to);
+  for (let i = 0; i < r.lines.length; i++) {
+    const c = r.lineContexts[i];
+    if (c.mode === "other") continue;
+    const from = r.lines[i].from + c.prefix;
+    const scan = scanInline(r.text.slice(from, r.lines[i].to), {
+      ampLen: c.ampLen,
+      atLen: c.atLen,
+      prose: c.mode === "prose",
+      inComment: c.inComment
+    });
+    for (const t2 of scan.tokens) {
+      const pos = from + t2.from;
+      const seg = r.segments[indexAt(r.segments, pos)];
+      if (!seg || seg.role === "mark" || reported(pos)) continue;
+      const at = { from: pos, to: from + t2.to, line: i, vars: { mark: r.text.slice(pos, from + t2.to) } };
+      if (active(seg.attr, t2.type)) issues.push({ ...at, code: "unpaired-marker", message: "{mark} \u5728\u8FD9\u4E00\u884C\u6CA1\u6709\u914D\u5BF9\uFF0C\u6309\u539F\u6837\u663E\u793A" });
+      else if (seg.attr.kind === "ai") issues.push({ ...at, code: "inert-marker", message: "AI \u6587\u5B57\u91CC\u7684 {mark} \u4E0D\u662F\u6807\u8BB0\uFF0C\u6309\u539F\u6837\u663E\u793A" });
+      else if (seg.attr.explicit) issues.push({ ...at, code: "inert-marker", message: "\u539F\u521B\u5C9B\u91CC\u7684 {mark} \u4E0D\u662F\u6807\u8BB0\uFF0C\u6309\u539F\u6837\u663E\u793A" });
+      else issues.push({ ...at, code: "inert-marker", message: "{mark} \u53EA\u5728 AI \u6587\u5B57\u548C\u5F15\u7528\u91CC\u6807\u51FA\u4EBA\u5199\u7684\u5B57\uFF0C\u8FD9\u91CC\u6309\u539F\u6837\u663E\u793A" });
+    }
+  }
+  const content = (i) => r.text.slice(r.lines[i].from + r.lineContexts[i].prefix, r.lines[i].to);
+  const ends = (i) => r.lineContexts[i].mode === "other" || /^[ \t]*$|^ {0,3}(?:#{1,6}(?:[ \t]|$)|[-*+][ \t]|\d{1,9}[.)][ \t]|>)/.test(content(i));
+  for (let i = 0; i < r.lines.length; i++) {
+    const c = r.lineContexts[i];
+    if (c.mode === "other") continue;
+    const text = content(i);
+    const scan = scanInline(text, { ampLen: c.ampLen, atLen: c.atLen, prose: c.mode === "prose", inComment: c.inComment });
+    const run = /`+/g;
+    for (let m = run.exec(text); m; m = run.exec(text)) {
+      const at = m.index;
+      if (scan.skips.some((k) => at >= k.from && at < k.to) || text[at - 1] === "\\") continue;
+      let close = -1;
+      for (let j = i + 1; j < r.lines.length && !ends(j); j++) {
+        if (new RegExp(`(?<!\`)\`{${m[0].length}}(?!\`)`).test(content(j))) {
+          close = j;
+          break;
+        }
+      }
+      if (close < 0) continue;
+      const from = r.lines[i].from + c.prefix + at;
+      issues.push({
+        from,
+        to: from + m[0].length,
+        line: i,
+        code: "split-code-span",
+        message: "\u8FD9\u6BB5\u4EE3\u7801\u8DE8\u4E86\u884C\uFF1ARakkan \u4E00\u884C\u4E00\u884C\u8BFB\uFF0C\u770B\u4E0D\u5230\u5B83\uFF0C\u91CC\u9762\u7684\u6807\u8BB0\u7167\u6837\u751F\u6548\u3002\u628A\u5B83\u5199\u5728\u4E00\u884C\u91CC"
+      });
+      i = close - 1;
+      break;
+    }
+  }
+  const seen = /* @__PURE__ */ new Set();
+  for (const s of r.segments) {
+    const key = s.attr.key;
+    if (s.mark !== "cite" || !key || seen.has(key)) continue;
+    seen.add(key);
+    if (key in authors || key in r.definitions) continue;
+    const at = { from: s.from, to: s.to, line: indexAt(r.lines, s.from, true), code: "unknown-key", vars: { key } };
+    if (s.attr.kind !== "ai") issues.push({ ...at, message: "[@{key}] \u6CA1\u6709\u5B9A\u4E49\uFF1A\u5728\u7B14\u8BB0\u672B\u5C3E\u52A0\u4E00\u884C @{key}: \u540D\u5B57 \xB7 \u6765\u6E90\uFF0C\u6216\u5199\u8FDB\u7F72\u540D\u7C3F" });
+    else if (!familyOf(key, extra)) issues.push({ ...at, message: "[@{key}] \u6CA1\u6709\u5B9A\u4E49\uFF0C\u4E5F\u4E0D\u662F\u8BA4\u5F97\u51FA\u7684\u6A21\u578B ID" });
+  }
+  return issues.sort((a, b) => a.from - b.from);
 }
 
 // src/i18n/en.ts
@@ -2361,7 +2361,29 @@ var en = {
   "\u5DF2\u6062\u590D {n} \u7BC7\u7B14\u8BB0\u7684\u6807\u8BB0": "Restored markers to {n} notes",
   "{m} \u7BC7\u4ECD\u4FDD\u7559\u5728\u5B58\u6863\u4E2D": "{m} remain in the archive",
   "\u7F72\u540D\u5B58\u6863\u5DF2\u5220\u9664": "the authorship archive has been deleted",
-  "\u7F72\u540D\u5B58\u6863\u672A\u80FD\u66F4\u65B0\uFF0C\u5176\u4E2D\u4ECD\u542B\u5DF2\u6062\u590D\u7684\u6761\u76EE": "the authorship archive could not be updated and still lists the restored notes"
+  "\u7F72\u540D\u5B58\u6863\u672A\u80FD\u66F4\u65B0\uFF0C\u5176\u4E2D\u4ECD\u542B\u5DF2\u6062\u590D\u7684\u6761\u76EE": "the authorship archive could not be updated and still lists the restored notes",
+  "\u7559\u8A00\u7ED9\u2026": "Message\u2026",
+  "\u7559\u8A00\u7ED9": "Message",
+  "\u7559\u8A00\u7ED9 {name}": "Message {name}",
+  "\u7ED9\u81EA\u5DF1\u5907\u6CE8": "Note to self",
+  "\u56DE\u590D\u8FD9\u4E32": "Reply in this thread",
+  "\u63A5\u53D7\u8FD9\u6761\u5EFA\u8BAE": "Accept this suggestion",
+  "\u62D2\u7EDD\u8FD9\u6761\u5EFA\u8BAE": "Reject this suggestion",
+  "\u63A5\u53D7\u672C\u7BC7\u6240\u6709\u5EFA\u8BAE": "Accept all suggestions in this note",
+  "\u4FDD\u7559\u4FEE\u6539\u8BB0\u5F55": "Keep a record of changes",
+  "\u63A5\u53D7\u6216\u62D2\u7EDD\u5EFA\u8BAE\u65F6\uFF0C\u5728\u8BE5\u7559\u8A00\u4E32\u672B\u5C3E\u8FFD\u52A0\u4E00\u6761\u8BB0\u5F55\uFF1A\u63A5\u53D7\u8BB0\u4E0B\u539F\u6587\uFF0C\u62D2\u7EDD\u8BB0\u4E0B\u88AB\u62D2\u7EDD\u7684\u5B57\u3002\u8BB0\u5F55\u4E0D\u8BA1\u5B57\u6570\uFF0C\u5BFC\u51FA\u65F6\u53BB\u9664\u3002": "Accepting or rejecting a suggestion adds a record to the end of its thread: the original text on accept, the rejected text on reject. Records are not counted and are removed on export.",
+  "{n} \u6761\u4FEE\u6539\u8BB0\u5F55\u672A\u5199\u5165\uFF1A\u5176\u4E2D\u7684\u5B57\u542B\u6709 <<}\uFF0C\u5199\u8FDB\u7559\u8A00\u4F1A\u8BA9\u5B83\u63D0\u524D\u7ED3\u675F": "{n} records not written: the text contains <<}, which would end the comment early",
+  "{n} \u6761\u4FEE\u6539\u8BB0\u5F55\u672A\u5199\u5165\uFF1A\u5176\u4E2D\u7684\u5B57\u542B\u6709\u6362\u884C": "{n} records not written: the text contains a line break",
+  "\u5149\u6807\u4E0D\u5728\u5EFA\u8BAE\u91CC": "The cursor is not in a suggestion",
+  "\u5149\u6807\u4E0D\u5728\u7559\u8A00\u4E32\u91CC": "The cursor is not in a thread",
+  "\u53D1\u9001": "Send",
+  "\u5DF2\u63A5\u53D7 {n} \u6761\u5EFA\u8BAE": "Accepted {n} suggestions",
+  "\u672C\u7BC7\u6CA1\u6709\u5EFA\u8BAE": "This note has no suggestions",
+  "\u7559\u8A00\u662F\u7A7A\u7684": "The message is empty",
+  "\u7559\u8A00\u91CC\u4E0D\u80FD\u6709 <<}\uFF0C\u5B83\u4F1A\u8BA9\u7559\u8A00\u63D0\u524D\u7ED3\u675F": "A message cannot contain <<}, which would end it early",
+  "\u8F93\u5165\u7559\u8A00": "Message",
+  "\u8FD9\u91CC\u4E0D\u80FD\u7559\u8A00\uFF1A\u9009\u533A\u6216\u5149\u6807\u5728\u4EE3\u7801\u3001\u94FE\u63A5\u3001\u516C\u5F0F\u3001\u7559\u8A00\u6216\u5EFA\u8BAE\u91CC\uFF0C\u6216\u4E0D\u5728\u6B63\u6587\u884C": "A message cannot go here: the selection or cursor is in code, a link, math, a comment or a suggestion, or not on a line of text",
+  "\u9009\u533A\u8DE8\u4E86\u884C\uFF1B\u7559\u8A00\u548C\u5B83\u6807\u51FA\u7684\u5B57\u987B\u5728\u540C\u4E00\u884C": "The selection spans lines; a message and the text it marks must be on one line"
 };
 
 // src/i18n.ts
