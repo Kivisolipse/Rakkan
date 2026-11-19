@@ -34,5 +34,5 @@ export { applyEdits, criticsOf, parseThreads, resolve, resolveEdits, resolveSugg
 export type { AnchorOwner, Message, Resolved, ResolveOptions, Suggested, SuggestFailure, Suggestion, TextEdit, Thread, ThreadStatus, Unrecorded } from "./threads";
 export { locate, LocateError, replyTo, threadEntries } from "./reply";
 export type { EditOutcome, FailKind, Replied, ReplyOptions, StatusFilter, ThreadEntry } from "./reply";
-export { composeMessage, messageBody, replyInThread, suggestionAt, threadAt } from "./compose";
-export type { ComposeError, MessageInsert } from "./compose";
+export { composeMessage, messageBody, replyInThread, replyModes, suggestionAt, threadAt, threadClosed } from "./compose";
+export type { ComposeError, MessageInsert, ReplyMode } from "./compose";

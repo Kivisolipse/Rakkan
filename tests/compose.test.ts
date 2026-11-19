@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { composeMessage, messageBody, parse, parseBook, parseThreads, replyInThread, suggestionAt, threadAt, type MessageInsert } from "../src/core";
+import { composeMessage, messageBody, parse, parseBook, parseThreads, replyInThread, replyModes, suggestionAt, threadAt, threadEntries, type MessageInsert, type ReplyMode } from "../src/core";
 
 const BOOK = parseBook("- @Claude: Claude (claude-opus-5-5) · AI");
 const apply = (text: string, m: MessageInsert | string | null) => {
@@ -75,6 +75,55 @@ describe("回复这串", () => {
 
   it("has nothing to reply to outside a thread", () => {
     expect(replyInThread(parse("没有留言。"), 1, "x")).toBeNull();
+  });
+});
+
+describe("replying with or without calling the agent", () => {
+  const open = "句子。{>>@Claude 一<<}{>>Claude: 二<<}后文";
+  const closed = "句子。{>>@Claude 一<<}{>>Claude: 二<<}{>>✓<<}{>>was: 旧<<}后文";
+  const reply = (s: string, mode: ReplyMode) => apply(s, replyInThread(parse(s), s.indexOf("一"), "三", mode));
+  const state = (s: string) => {
+    const t = parseThreads(s, BOOK)[0];
+    return { status: t.status, texts: t.messages.filter((m) => !m.record).map((m) => m.text) };
+  };
+  const listed = (s: string) => threadEntries("a.md", s, { book: BOOK, to: "Claude" }).length;
+
+  it("offers reply and close in an open thread, reopen and add in a closed one", () => {
+    expect(replyModes(parse(open), open.indexOf("一"))).toEqual(["reply", "close"]);
+    expect(replyModes(parse(closed), closed.indexOf("一"))).toEqual(["reopen", "add"]);
+    expect(replyModes(parse(open), open.indexOf("后文") + 1)).toEqual([]);
+    expect(replyInThread(parse(open), open.indexOf("一"), "三", "add")).toBe("state");
+    expect(replyInThread(parse(closed), closed.indexOf("一"), "三", "reply")).toBe("state");
+  });
+
+  it("回复这串 calls the agent again", () => {
+    const out = reply(open, "reply");
+    expect(state(out)).toEqual({ status: "waiting", texts: ["@Claude 一", "二", "三"] });
+    expect(listed(out)).toBe(1);
+  });
+
+  it("回复并结束 closes the thread without calling", () => {
+    const out = reply(open, "close");
+    expect(out).toBe("句子。{>>@Claude 一<<}{>>Claude: 二<<}{>>三<<}{>>✓<<}后文");
+    expect(state(out)).toEqual({ status: "done", texts: ["@Claude 一", "二", "三", "✓"] });
+    expect(listed(out)).toBe(0);
+  });
+
+  it("重新打开并回复 goes after the ✓ and its records, and opens the thread", () => {
+    const out = reply(closed, "reopen");
+    expect(out).toBe("句子。{>>@Claude 一<<}{>>Claude: 二<<}{>>✓<<}{>>was: 旧<<}{>>三<<}后文");
+    expect(state(out)).toEqual({ status: "waiting", texts: ["@Claude 一", "二", "✓", "三"] });
+    expect(listed(out)).toBe(1);
+  });
+
+  it("补充一句 goes before the last ✓, as a message of the thread, which stays closed", () => {
+    const out = reply(closed, "add");
+    expect(out).toBe("句子。{>>@Claude 一<<}{>>Claude: 二<<}{>>三<<}{>>✓<<}{>>was: 旧<<}后文");
+    const t = parseThreads(out, BOOK);
+    expect(t).toHaveLength(1);
+    expect(t[0].id).toBe(parseThreads(closed, BOOK)[0].id);
+    expect(state(out)).toEqual({ status: "done", texts: ["@Claude 一", "二", "三", "✓"] });
+    expect(listed(out)).toBe(0);
   });
 });
 

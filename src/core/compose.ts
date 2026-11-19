@@ -126,13 +126,44 @@ export function threadAt(r: ParseResult, pos: number, book?: Record<string, Auth
   return threadsOf(r, book).find((t) => t.range.from <= pos && pos <= t.range.to);
 }
 
-/** A message without a prefix at the end of the thread at `pos` (回复这串). */
-export function replyInThread(r: ParseResult, pos: number, text: string): MessageInsert | ComposeError | null {
+/** Whether a thread is closed: its last message, records left aside, is `✓`. Who it calls doesn't matter here. */
+export function threadClosed(t: Thread): boolean {
+  for (let i = t.messages.length - 1; i >= 0; i--) if (!t.messages[i].record) return t.messages[i].text === "✓";
+  return false;
+}
+
+/**
+ * How a reply goes into a thread, by the rule that a thread whose last message is `✓` is closed:
+ * - reply (回复这串): at the end of an open thread; it calls the agent again;
+ * - close (回复并结束): at the end of an open thread, followed by `{>>✓<<}`; no agent is called;
+ * - reopen (重新打开并回复): after the `✓` of a closed thread, which opens it again;
+ * - add (补充一句): before the last `✓` of a closed thread, which stays closed.
+ */
+export type ReplyMode = "reply" | "close" | "reopen" | "add";
+
+/** The modes for the thread at `pos`: reply and close when it is open, reopen and add when it is closed. */
+export function replyModes(r: ParseResult, pos: number): ReplyMode[] {
+  const t = threadAt(r, pos);
+  if (!t) return [];
+  return threadClosed(t) ? ["reopen", "add"] : ["reply", "close"];
+}
+
+/** A message without a prefix in the thread at `pos`, as `mode` says; "state" when the mode doesn't fit the thread. */
+export function replyInThread(r: ParseResult, pos: number, text: string, mode: ReplyMode = "reply"): MessageInsert | ComposeError | "state" | null {
   const t = threadAt(r, pos);
   if (!t) return null;
+  const closed = threadClosed(t);
+  if (closed !== (mode === "reopen" || mode === "add")) return "state";
   const body = messageBody(null, text);
   if (body === "empty" || body === "closer" || body === "multiline" || body === "inside") return body;
-  const insert = `{>>${body}<<}`;
+  const message = `{>>${body}<<}`;
+  if (mode === "add") {
+    let tick = t.messages.length - 1;
+    while (t.messages[tick].record) tick--;
+    const at = t.messages[tick].from;
+    return { from: at, to: at, insert: message, cursor: at + message.length };
+  }
+  const insert = mode === "close" ? `${message}{>>✓<<}` : message;
   return { from: t.range.to, to: t.range.to, insert, cursor: t.range.to + insert.length };
 }
 

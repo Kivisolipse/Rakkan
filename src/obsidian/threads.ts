@@ -4,7 +4,7 @@
 
 import { Modal, Notice, Setting, type App } from "obsidian";
 import type { EditorView } from "@codemirror/view";
-import { composeMessage, replyInThread, resolveEdits, suggestionAt, suggestionsOf, threadAt, type ComposeError, type MessageInsert, type Unrecorded } from "../core";
+import { composeMessage, replyInThread, replyModes, resolveEdits, suggestionAt, suggestionsOf, threadAt, type ComposeError, type MessageInsert, type ReplyMode, type Unrecorded } from "../core";
 import { parseField } from "../cm6/editor";
 import { t } from "../i18n";
 
@@ -83,21 +83,41 @@ export function composeTo(app: App, view: EditorView, key: string | null, name: 
   }).open();
 }
 
-/** Whether the cursor is in a thread, for 回复这串. */
+/** Whether the cursor is in a thread. */
 export function inThread(view: EditorView): boolean {
   return !!threadAt(view.state.field(parseField), view.state.selection.main.head);
 }
 
-/** 回复这串: a message without a prefix at the end of the thread the cursor is in. */
-export function replyHere(app: App, view: EditorView) {
-  if (!inThread(view)) {
-    new Notice(t("光标不在留言串里"));
+/** The ways to reply in the thread at the cursor: reply and close when it is open, reopen and add when closed. */
+export function modesHere(view: EditorView): ReplyMode[] {
+  return replyModes(view.state.field(parseField), view.state.selection.main.head);
+}
+
+/** The name of a way to reply, as the menu, the command and the box's title say it. */
+export function replyModeLabel(mode: ReplyMode): string {
+  switch (mode) {
+    case "reply":
+      return t("回复这串");
+    case "close":
+      return t("回复并结束");
+    case "reopen":
+      return t("重新打开并回复");
+    case "add":
+      return t("补充一句");
+  }
+}
+
+/** A message without a prefix in the thread the cursor is in, as `mode` says (compose.ts). */
+export function replyHere(app: App, view: EditorView, mode: ReplyMode) {
+  if (!modesHere(view).includes(mode)) {
+    new Notice(inThread(view) ? t("这串留言的状态已经变了") : t("光标不在留言串里"));
     return;
   }
-  new MessageModal(app, t("回复这串"), (text) => {
+  new MessageModal(app, replyModeLabel(mode), (text) => {
     const r = view.state.field(parseField);
-    const m = replyInThread(r, view.state.selection.main.head, text);
+    const m = replyInThread(r, view.state.selection.main.head, text, mode);
     if (m === null) new Notice(t("光标不在留言串里"));
+    else if (m === "state") new Notice(t("这串留言的状态已经变了"));
     else insert(view, m);
   }).open();
 }

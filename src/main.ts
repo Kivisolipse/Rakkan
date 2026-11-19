@@ -1,7 +1,7 @@
 import { editorLivePreviewField, getLanguage, MarkdownView, MenuItem, normalizePath, Notice, Plugin, TFile, type Component, type Editor, type Menu } from "obsidian";
 import { ChangeSet } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { diffChanges, insertQuote, Parser, parseAuthor, quoteText, setBookColor, signRevision, suggestionsOf, trimPaste, type Author, type ParseResult } from "./core";
+import { diffChanges, insertQuote, Parser, parseAuthor, quoteText, setBookColor, signRevision, suggestionsOf, trimPaste, type Author, type ParseResult, type ReplyMode } from "./core";
 import { parseField, rakkanEditor, refreshEffect } from "./cm6/editor";
 import { STYLES, type StyleSettings } from "./cm6/resolve";
 import { processSection } from "./obsidian/reading";
@@ -22,7 +22,7 @@ import { RestoreArchiveModal, StripVaultModal } from "./obsidian/stripvault";
 import { publishCss, writePublishCss } from "./obsidian/publish";
 import { fixBlankLines, insertBlock, markSelection, pasteAsAI, stripSelection } from "./obsidian/commands";
 import { clarifyAtCursor, gotoNextMixedQuote } from "./obsidian/clarify";
-import { composeTo, inSuggestion, inThread, replyHere, resolveInNote } from "./obsidian/threads";
+import { composeTo, inSuggestion, modesHere, replyHere, replyModeLabel, resolveInNote } from "./obsidian/threads";
 import { setLanguage, t } from "./i18n";
 
 const cmOf = (editor: Editor) => (editor as unknown as { cm?: EditorView }).cm ?? null;
@@ -291,11 +291,17 @@ export default class RakkanPlugin extends Plugin {
       if (!checking) fn(view);
       return true;
     };
-    this.addCommand({
-      id: "reply-thread",
-      name: t("回复这串"),
-      editorCheckCallback: inView(inThread, (view) => replyHere(this.app, view)),
-    });
+    const replyIds: Record<ReplyMode, string> = { reply: "reply-thread", close: "reply-and-close-thread", reopen: "reopen-thread", add: "add-to-closed-thread" };
+    for (const mode of ["reply", "close", "reopen", "add"] as const) {
+      this.addCommand({
+        id: replyIds[mode],
+        name: replyModeLabel(mode),
+        editorCheckCallback: inView(
+          (view) => modesHere(view).includes(mode),
+          (view) => replyHere(this.app, view, mode),
+        ),
+      });
+    }
     this.addCommand({
       id: "accept-suggestion",
       name: t("接受这条建议"),
@@ -436,7 +442,10 @@ export default class RakkanPlugin extends Plugin {
         { title: t("给自己备注"), icon: "sticky-note", run: () => composeTo(this.app, view, null, "") },
       ],
     });
-    if (inThread(view)) entries.push({ title: t("回复这串"), icon: "message-circle", run: () => replyHere(this.app, view) });
+    for (const mode of modesHere(view)) {
+      const icon = mode === "close" ? "circle-check" : mode === "add" ? "message-square-plus" : "message-circle";
+      entries.push({ title: replyModeLabel(mode), icon, run: () => replyHere(this.app, view, mode) });
+    }
     if (inSuggestion(view)) {
       entries.push(
         { title: t("接受这条建议"), icon: "check", run: () => resolveInNote(view, true, "here", this.settings.keepHistory) },
