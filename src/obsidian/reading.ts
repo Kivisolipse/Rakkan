@@ -225,7 +225,7 @@ function renderCodeIslands(pre: HTMLElement, doc: ParseResult, fenceLine: number
       codeEl.setCssProps(styleVars(block.style));
     }
     const nodes: Text[] = [];
-    const walker = document.createTreeWalker(codeEl, NodeFilter.SHOW_TEXT);
+    const walker = codeEl.doc.createTreeWalker(codeEl, NodeFilter.SHOW_TEXT);
     let joined = "";
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       nodes.push(n as Text);

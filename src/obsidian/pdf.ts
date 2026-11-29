@@ -13,6 +13,7 @@ import { colorCss, colorVars, type ColorSettings } from "../cm6/colors";
 import { processSection, type ReadingDeps } from "./reading";
 import { t } from "../i18n";
 import { hint } from "./hint";
+import { showValue } from "./settingrow";
 
 export interface PdfOptions {
   /** `color`: AI text in its colours. `plain`: no colours and no markers at all. */
@@ -36,6 +37,17 @@ export interface PdfDeps extends ReadingDeps {
   colors(): ColorSettings;
   /** Display name of a `[@key]` author, when the author book knows it. */
   nameOf?: (key: string) => string | undefined;
+  hands?: PdfHands;
+}
+
+/** What Hands gives an exported page. */
+export interface PdfHands {
+  /** Load the font faces into the print window's document. */
+  prepare(doc: Document): Promise<void>;
+  /** Give the page the language of the note at `path`. */
+  noteLang(el: HTMLElement, path: string): void;
+  /** For a page outside the app: the body classes, and the settings as CSS (no font files). */
+  page(): { cls: string; css: string };
 }
 
 export const DEFAULT_PDF: PdfOptions = {
@@ -127,7 +139,7 @@ export class PdfModal extends Modal {
       .addToggle((t) => t.setValue(this.o.summary).onChange((v) => (this.o.summary = v)));
     new Setting(contentEl)
       .setName(t("缩放比例"))
-      .addSlider((s) => s.setLimits(10, 100, 1).setValue(this.o.scale).setDynamicTooltip().onChange((v) => (this.o.scale = v)));
+      .addSlider((s) => showValue(s).setLimits(10, 100, 1).setValue(this.o.scale).onChange((v) => (this.o.scale = v)));
 
     new Setting(contentEl)
       .addButton((b) =>
@@ -452,6 +464,9 @@ async function layoutPage(
   });
   const print = win.document.body.createDiv("print");
   const view = print.createDiv({ cls: ["markdown-preview-view", "markdown-rendered"] });
+  // The window copied the body's Hands classes and variables, but font faces belong to a document.
+  deps.hands?.noteLang(view, file.path);
+  await deps.hands?.prepare(win.document);
   await renderNote(app, file, text, o, view, owner, deps);
   await sleep(400);
   if (o.content === "color") await paintGradients(view, (done, all) => notice?.setMessage(t("正在为彩虹字着色… {done} / {all}", { done, all })));
@@ -576,11 +591,14 @@ export async function previewPdf(app: App, file: TFile, text: string, o: PdfOpti
 async function exportHtml(app: App, file: TFile, text: string, o: PdfOptions, deps: PdfDeps, css: string) {
   const owner = new Component();
   owner.load();
-  const holder = document.body.createDiv("markdown-preview-view markdown-rendered rk-offscreen");
+  const holder = activeDocument.body.createDiv("markdown-preview-view markdown-rendered rk-offscreen");
   try {
     await renderNote(app, file, text, o, holder, owner, deps);
     await sleep(300);
     const colors = colorCss(deps.colors());
+    const hands = deps.hands?.page() ?? { cls: "", css: "" };
+    deps.hands?.noteLang(holder, file.path);
+    const lang = hands.cls ? holder.getAttribute("lang") : null;
     const title = file.basename.replace(/[<&]/g, "");
     const page = [
       "<!doctype html>",
@@ -594,10 +612,11 @@ async function exportHtml(app: App, file: TFile, text: string, o: PdfOptions, de
       "img { max-width: 100%; }",
       colors,
       css,
+      hands.css,
       "/* Fixed backgrounds do not print: a rainbow runs across its own phrase. */",
       ".rk-style-rainbow { background-attachment: scroll !important; background-size: 100% 100% !important; background-position: 0 0 !important; }",
       "</style></head>",
-      `<body class="theme-light"><div class="markdown-rendered">${holder.innerHTML}</div></body></html>`,
+      `<body class="theme-light${hands.cls ? " " + hands.cls : ""}"><div class="markdown-rendered${lang ? ` rk-lang" lang="${lang}` : ""}">${holder.innerHTML}</div></body></html>`,
     ].join("\n");
     const dir = file.parent && file.parent.path !== "/" ? file.parent.path + "/" : "";
     let path = normalizePath(`${dir}${file.basename}.html`);

@@ -21,6 +21,7 @@ import {
   presetGroup,
   scriptFamily,
   stackFamilies,
+  ungateHands,
   type HandsSettings,
 } from "../src/cm6/hands";
 import { resolve, type StyleSettings } from "../src/cm6/resolve";
@@ -95,10 +96,19 @@ describe("hands variables", () => {
     expect(v[fontVar("fam", "claude")]).toBe("Georgia");
     expect(v[fontVar("model", "claude-opus-4-1")]).toBe("Palatino");
     expect(v[fontVar("key", "k")]).toBe("Inter");
-    expect(aiFontRef(h, "claude-opus-4-1", "k", "claude")).toBe(`var(${fontVar("model", "claude-opus-4-1")})`);
-    expect(aiFontRef(h, "claude-sonnet-4", "k", "claude")).toBe(`var(${fontVar("key", "k")})`);
-    expect(aiFontRef(h, "claude-sonnet-4", "x", "claude")).toBe(`var(${fontVar("fam", "claude")})`);
+    expect(aiFontRef(h, "claude-opus-4-1", "k", "claude")).toBe(`var(${fontVar("model", "claude-opus-4-1")}),`);
+    expect(aiFontRef(h, "claude-sonnet-4", "k", "claude")).toBe(`var(${fontVar("key", "k")}),`);
+    expect(aiFontRef(h, "claude-sonnet-4", "x", "claude")).toBe(`var(${fontVar("fam", "claude")}),`);
     expect(aiFontRef(h, "gpt-5", "x", "gpt")).toBeUndefined();
+  });
+
+  it("drops generic families from a family's or a model's font, which goes before the AI stack", () => {
+    const v = handsBodyVars(on({ familyFont: { claude: "Georgia, serif", gpt: "serif" }, modelFont: { "gpt-5": '"serif", system-ui' } }));
+    expect(v[fontVar("fam", "claude")]).toBe("Georgia");
+    // Nothing but generic families: kept as written.
+    expect(v[fontVar("fam", "gpt")]).toBe("serif");
+    // A quoted name is a font's name, not a generic family.
+    expect(v[fontVar("model", "gpt-5")]).toBe('"serif"');
   });
 
   it("gives a note's container its language, and its group's variables when there is one", () => {
@@ -116,7 +126,7 @@ describe("hands variables", () => {
     const attr = { kind: "ai", explicit: true, key: "claude-opus-4-1" } as const;
     const doc = { blocks: [], definitions: {} };
     const hands = { enabled: true, familyFont: { claude: "Georgia" }, modelFont: {} };
-    expect(resolve(attr, doc, { ...base, hands })?.style).toContain(`--rk-f: var(${fontVar("fam", "claude")});`);
+    expect(resolve(attr, doc, { ...base, hands })?.style).toContain(`--rk-f: var(${fontVar("fam", "claude")}),;`);
     expect(resolve(attr, doc, { ...base, hands: { ...hands, enabled: false } })?.style ?? "").not.toContain("--rk-f");
   });
 });
@@ -209,17 +219,44 @@ describe("hands stylesheet", () => {
     }
   });
 
+  it("puts a family's or a model's font before the AI stack, so a font without CJK falls through to it", () => {
+    const css = readFileSync("styles.css", "utf8");
+    const rule = css.slice(css.indexOf("body.rk-hands :where(.rk-ai) {"));
+    expect(rule.slice(0, rule.indexOf(";"))).toContain("font-family: var(--rk-f,) var(--rk-lang-script-ai,");
+  });
+
   it("writes stacks, family and model classes, and language groups, without per-script families", () => {
     const g = emptyGroup();
     g.human = { stack: "KaiTi", perScript: { han: "KaiTi" } };
     const css = handsCss(on({ groups: { default: g, ja: presetGroup("ja") }, familyFont: { claude: "Georgia" }, modelFont: { "gpt-5": "Inter", "@k": "Arial" } }), { langGroups: true });
     expect(css).toContain("--rk-user-font-human: KaiTi;");
     expect(css).not.toContain("Rakkan Human");
-    expect(css).toContain(`.rk-fam-claude { --rk-f: var(${fontVar("fam", "claude")}); }`);
-    expect(css).toContain(`.rk-model-gpt-5 { --rk-f: var(${fontVar("model", "gpt-5")}); }`);
+    expect(css).toContain(`.rk-fam-claude { --rk-f: var(${fontVar("fam", "claude")}),; }`);
+    expect(css).toContain(`.rk-model-gpt-5 { --rk-f: var(${fontVar("model", "gpt-5")}),; }`);
     expect(css).not.toContain(".rk-model-k");
     expect(css).toContain(`.rk-lang:lang(ja) {\n  --rk-lang-font-human: ${PRESET_STACKS.ja.human};`);
     expect(handsCss(on({ groups: { default: emptyGroup(), ja: presetGroup("ja") } }))).not.toContain(":lang(ja)");
+  });
+
+  it("lifts the body class gate for a site that runs no plugin", () => {
+    const css = [
+      "body.rk-hands :where(.rk-ai) { a: 1; }",
+      "body.rk-hands.rk-hands-text :where(.markdown-rendered) { b: 1; }",
+      "body.rk-hands:where(.rk-mode-writing) :where(.rk-ai) { c: 1; }",
+      ":where(.rk-lang:lang(ja)) { d: 1; }",
+      ".rk-hands-preview { e: 1; }",
+    ].join("\n");
+    const on = ungateHands(css, true);
+    expect(on).toContain("body :where(.rk-ai) { a: 1; }");
+    expect(on).toContain("body :where(.markdown-rendered) { b: 1; }");
+    expect(on).toContain("body:where(.rk-mode-writing)");
+    expect(on).toContain(":where(:lang(ja)) { d: 1; }");
+    expect(on).toContain(".rk-hands-preview { e: 1; }");
+    const off = ungateHands(css, false);
+    expect(off).toContain("body.rk-hands-text-off :where(.markdown-rendered)");
+    expect(off).toContain("body :where(.rk-ai) { a: 1; }");
+    // The plugin's own stylesheet: nothing gated on .rk-hands is left.
+    expect(ungateHands(readFileSync("styles.css", "utf8"), true)).not.toMatch(/body\.rk-hands(?![\w-])/);
   });
 
   it("reads key = font lines", () => {

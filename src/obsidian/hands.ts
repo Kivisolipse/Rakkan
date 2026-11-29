@@ -5,7 +5,7 @@
 import { Component, MarkdownView, type App, type MarkdownPostProcessorContext } from "obsidian";
 import type { Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { allGroupKeys, DEFAULT_HANDS, frontmatterLang, frontmatterValue, handsBodyVars, handsLangVars, normalizeLang, type HandsSettings } from "../cm6/hands";
+import { allGroupKeys, DEFAULT_HANDS, frontmatterLang, frontmatterValue, handsBodyVars, handsCss, handsLangVars, normalizeLang, type HandsSettings } from "../cm6/hands";
 import { HandsFonts } from "./fonts";
 
 /** How much of a note is read for its frontmatter while typing. */
@@ -68,7 +68,7 @@ export class HandsView extends Component {
 
   /** The documents of the main window and every popout. */
   private docs(): Document[] {
-    const out = new Set<Document>([document]);
+    const out = new Set<Document>([this.app.workspace.containerEl.doc]);
     this.app.workspace.iterateAllLeaves((leaf) => out.add(leaf.view.containerEl.doc));
     return [...out];
   }
@@ -78,7 +78,8 @@ export class HandsView extends Component {
     const vars = handsBodyVars(h);
     const stale = this.bodyKeys.filter((k) => !(k in vars));
     // A text font chosen in Appearance stays; `"??"` is Obsidian's placeholder for none.
-    const override = getComputedStyle(document.body).getPropertyValue("--font-text-override").trim().replace(/^["']|["']$/g, "");
+    const main = this.app.workspace.containerEl;
+    const override = main.win.getComputedStyle(main.doc.body).getPropertyValue("--font-text-override").trim().replace(/^["']|["']$/g, "");
     const text = h.enabled && h.bodyText && (!override || override === "??");
     for (const doc of this.docs()) {
       doc.body.toggleClass("rk-hands", h.enabled);
@@ -147,5 +148,16 @@ export class HandsView extends Component {
   /** The language of the note at `path`, from the metadata cache. */
   langOf(path: string): string | null {
     return this.h.enabled ? frontmatterLang(this.app.metadataCache.getCache(path)?.frontmatter, this.h.langKey) : null;
+  }
+
+  /** Give an element (the PDF export's page) the language of the note at `path`. */
+  noteLang(el: HTMLElement, path: string) {
+    this.setLang(el, this.langOf(path));
+  }
+
+  /** For a page outside the app (the saved web page): the body classes as they are now, and the settings as CSS. */
+  page(): { cls: string; css: string } {
+    if (!this.h.enabled) return { cls: "", css: "" };
+    return { cls: this.app.workspace.containerEl.doc.body.hasClass("rk-hands-text") ? "rk-hands rk-hands-text" : "rk-hands", css: handsCss(this.h, { langGroups: true }) };
   }
 }

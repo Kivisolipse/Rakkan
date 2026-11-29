@@ -8,7 +8,7 @@ import { DEFAULT_HANDS, type HandsSettings } from "../cm6/hands";
 import { setLanguage, t, type Language } from "../i18n";
 import { hasOmnisearch } from "./omnisearch";
 import { HandsPanel } from "./handssettings";
-import { row, type Group, type Row } from "./settingrow";
+import { destructive, row, showValue, type Group, type Row } from "./settingrow";
 
 
 export interface RakkanSettings extends Omit<StyleSettings, "authors"> {
@@ -327,10 +327,9 @@ export class RakkanSettingTab extends PluginSettingTab {
         items: [
           row(t("写作模式颜色浓度"), t("0 为不着色，1 与审阅模式相同。"), (r) =>
             r.addSlider((sl) =>
-              sl
+              showValue(sl)
                 .setLimits(0, 1, 0.05)
                 .setValue(s.writingStrength)
-                .setDynamicTooltip()
                 .onChange(async (v) => {
                   s.writingStrength = v;
                   await save();
@@ -339,10 +338,9 @@ export class RakkanSettingTab extends PluginSettingTab {
           ),
           row(t("来源透明度"), t("无作者出处（书、网页）的显示浓淡，1 为不调暗。"), (r) =>
             r.addSlider((sl) =>
-              sl
+              showValue(sl)
                 .setLimits(0.2, 1, 0.05)
                 .setValue(s.sourceOpacity)
-                .setDynamicTooltip()
                 .onChange(async (v) => {
                   s.sourceOpacity = v;
                   await save();
@@ -479,7 +477,7 @@ export class RakkanSettingTab extends PluginSettingTab {
           row(
             t("从整个库中移除标记"),
             t("将库中的笔记改写为不含 Rakkan 语法的 Markdown，供停用插件前使用。标记位置另存于库根目录的 rakkan-authorship.json，之后可以恢复；移除后修改过的笔记无法恢复。仅卸载插件不会修改任何笔记。"),
-            (r) => r.addButton((b) => b.setButtonText(t("移除全部标记…")).setWarning().onClick(() => this.plugin.openStripVault())),
+            (r) => r.addButton((b) => destructive(b.setButtonText(t("移除全部标记…"))).onClick(() => this.plugin.openStripVault())),
           ),
           row(
             t("从署名存档恢复标记"),

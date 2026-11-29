@@ -25,7 +25,7 @@ import {
   type ScriptId,
 } from "../cm6/hands";
 import { t } from "../i18n";
-import { row, type Group, type Row } from "./settingrow";
+import { row, showValue, type Group, type Row } from "./settingrow";
 
 export interface HandsHost {
   app: App;
@@ -207,10 +207,9 @@ export class HandsPanel {
         shown(
           row(t("家族色比例"), t("审阅模式下，AI 文字和引文混入家族颜色的比例（百分比）。写作模式不着色。"), (r) =>
             r.addSlider((sl) =>
-              sl
+              showValue(sl)
                 .setLimits(0, MAX_TINT, 1)
                 .setValue(h.tint)
-                .setDynamicTooltip()
                 .onChange(async (v) => {
                   h.tint = v;
                   await this.host.saveLight();
@@ -236,7 +235,7 @@ export class HandsPanel {
         ...ROLES.map((role) => shown(this.roleRow(role))),
         shown({ name: t("预览"), render: (r) => this.preview(r) }),
         shown(
-          row(t("按家族或模型指定 AI 字体"), t("每行一项：家族、模型 ID 或 @key = 字体栈。模型优先于家族。"), (r) =>
+          row(t("按家族或模型指定 AI 字体"), t("每行一项：家族、模型 ID 或 @key = 字体栈。模型优先于家族；字体中没有的字符使用 AI 字体栈。"), (r) =>
             r.addTextArea((ta) => {
               ta.setPlaceholder("claude = Georgia, serif\nclaude-opus-5-5 = Palatino, serif\n@gpt = Inter, sans-serif")
                 .setValue([...Object.entries(h.familyFont), ...Object.entries(h.modelFont)].map(([k, v]) => `${k} = ${v}`).join("\n"))
@@ -587,7 +586,7 @@ class FontPickModal extends FuzzySuggestModal<string> {
   constructor(
     app: App,
     private families: string[],
-    private chosen: (family: string) => void,
+    private chosen: (family: string) => Promise<void>,
   ) {
     super(app);
     this.setPlaceholder(t("搜索系统字体"));
@@ -608,7 +607,7 @@ class FontPickModal extends FuzzySuggestModal<string> {
   }
 
   onChooseItem(item: string) {
-    this.chosen(item);
+    void this.chosen(item);
   }
 }
 
@@ -617,7 +616,7 @@ class VaultFontModal extends FuzzySuggestModal<TFile> {
   constructor(
     app: App,
     private files: TFile[],
-    private chosen: (file: TFile) => void,
+    private chosen: (file: TFile) => Promise<void>,
   ) {
     super(app);
     this.setPlaceholder(t("选择字体文件"));
@@ -632,6 +631,6 @@ class VaultFontModal extends FuzzySuggestModal<TFile> {
   }
 
   onChooseItem(item: TFile) {
-    this.chosen(item);
+    void this.chosen(item);
   }
 }

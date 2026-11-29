@@ -153,7 +153,8 @@ body.rk-mode-writing .rk-style-rainbow {
  * <prop> is font, weight, size-adjust, tracking, features or variations;
  * <role> is human, ai or quote. --rk-{user,lang}-script-<role> holds the family
  * the plugin puts together from per-script fonts, with a trailing comma, and
- * goes before the stack.
+ * goes before the stack; so does --rk-f, whose characters a font lacks fall
+ * through to the AI stack.
  * Order: model, family, note language, user default, theme default, built-in.
  * The stacks hold plain font lists: a var() inside one set on the body would be
  * resolved there, and a note's language could no longer change it.
@@ -192,7 +193,7 @@ body {
 
 /* AI text */
 body.rk-hands :where(.rk-ai) {
-  font-family: var(--rk-f, var(--rk-lang-script-ai, var(--rk-user-script-ai,)) var(--rk-lang-font-ai, var(--rk-user-font-ai, var(--rk-font-ai-default, var(--rk-hands-ai-builtin)))));
+  font-family: var(--rk-f,) var(--rk-lang-script-ai, var(--rk-user-script-ai,)) var(--rk-lang-font-ai, var(--rk-user-font-ai, var(--rk-font-ai-default, var(--rk-hands-ai-builtin))));
   font-weight: var(--rk-lang-weight-ai, var(--rk-user-weight-ai, var(--rk-weight-ai-default)));
   font-size-adjust: var(--rk-lang-size-adjust-ai, var(--rk-user-size-adjust-ai, var(--rk-size-adjust-ai-default)));
   letter-spacing: var(--rk-lang-tracking-ai, var(--rk-user-tracking-ai, var(--rk-tracking-ai-default)));

@@ -6,6 +6,7 @@ import { normalizePath, Notice, TFile, type App } from "obsidian";
 import { hueHex, type Attr, type Author, type ParseResult } from "../core";
 import { colorCss } from "../cm6/colors";
 import { resolve, slug, type StyleSettings } from "../cm6/resolve";
+import { handsCss, ungateHands } from "../cm6/hands";
 import type { RakkanSettings } from "./settings";
 import { t } from "../i18n";
 
@@ -30,11 +31,14 @@ export function publishCss(settings: RakkanSettings, authors: Record<string, Aut
     const c = a.color ?? (a.kind === "human" ? hueHex(a.key) : undefined);
     if (c) own.push(`.rk-own-${slug(a.key)} { --rk-c: ${c}; --rk-c2: ${(a.color && a.color2) || c}; }`);
   }
+  // A site runs no plugin to switch Hands on: its rules are written to apply as they stand.
+  const hands = settings.hands?.enabled ? settings.hands : null;
   return [
     BEGIN,
     colorCss(settings),
     ...own,
-    pluginCss,
+    hands ? ungateHands(pluginCss, hands.bodyText) : pluginCss,
+    ...(hands ? [ungateHands(handsCss(hands, { langGroups: true }), hands.bodyText)] : []),
     "/* No script runs on a site: a rainbow runs across its own phrase, and every colour is at full strength. */",
     ".rk-style-rainbow { background-attachment: scroll !important; background-size: 100% 100% !important; background-position: 0 0 !important; }",
     ".rk-block { margin: 1em 0; }",

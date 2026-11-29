@@ -82,13 +82,18 @@ function unquote(line: string, n: number, keep: number): string {
   for (let level = 0; level < n; level++) {
     let j = i;
     let c = col;
-    while (j - i < 3 && line[j] === " ") (j++, c++);
+    while (j - i < 3 && line[j] === " ") {
+      j++;
+      c++;
+    }
     if (line[j] !== ">") break;
     i = j + 1;
     col = c + 1;
     out = "";
-    if (line[i] === " ") (i++, col++);
-    else if (line[i] === "\t") {
+    if (line[i] === " ") {
+      i++;
+      col++;
+    } else if (line[i] === "\t") {
       const w = 4 - (col % 4);
       out = " ".repeat(w - 1);
       col += w;
@@ -182,6 +187,7 @@ function htmlBlock(line: string, inParagraph: boolean): { end: RegExp | null } |
 
 /** A URI or email autolink (CommonMark), at the start. */
 const AUTOLINK =
+  // eslint-disable-next-line no-control-regex -- CommonMark excludes control characters from a URI autolink
   /^<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>\x00-\x1f]*|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)>/;
 
 /** A paragraph line as its inline text starts: without its blockquote marks or indentation. */
@@ -197,12 +203,22 @@ function verbatim(line: string) {
 
 /** A table's delimiter row (GFM), as the line under its header. */
 const DELIMITER_ROW = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+/** Split at each pipe that is not escaped; without a lookbehind, which iOS before 16.4 lacks. */
+function splitPipes(s: string): string[] {
+  const out: string[] = [];
+  let start = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === "|" && s[i - 1] !== "\\") {
+      out.push(s.slice(start, i));
+      start = i + 1;
+    }
+  }
+  out.push(s.slice(start));
+  return out;
+}
 /** A table row's cells: an empty one at either end is only the pipe there (markdown-it). */
 function cells(row: string): number {
-  const cs = row
-    .replace(QUOTE_MARKS, "")
-    .replace(/^[ \t]+|[ \t]+$/g, "")
-    .split(/(?<!\\)\|/);
+  const cs = splitPipes(row.replace(QUOTE_MARKS, "").replace(/^[ \t]+|[ \t]+$/g, ""));
   if (cs[0] === "") cs.shift();
   if (cs.length && cs[cs.length - 1] === "") cs.pop();
   return cs.length;
@@ -464,9 +480,9 @@ export function quoteMarkdown(text: string): { lines: string[]; mathClosers: num
     } else if (opens) {
       // Its indentation as the spaces a tab in it stood for, as on a prose line.
       const prefix = expandLead(line.slice(0, cp));
-      fence = { char: fm![1][0], len: fm![1].length, prefix, ...within };
+      fence = { char: fm[1][0], len: fm[1].length, prefix, ...within };
       // CommonMark reads escapes in an info string, so `\@\@` is still `@@` to a reader but declares nothing.
-      out.push(prefix + fm![1] + escapeSyntax(fm![2]));
+      out.push(prefix + fm[1] + escapeSyntax(fm[2]));
       continue;
     } else if (mathOpens) {
       const prefix = expandLead(line.slice(0, cp));

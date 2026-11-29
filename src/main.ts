@@ -350,7 +350,7 @@ export default class RakkanPlugin extends Plugin {
 
   /** The PDF export dialog for `file`, from whatever view shows it. */
   openPdfExport(file: TFile) {
-    const pdfDeps = () => ({ styles: () => this.styleSnapshot, colors: () => this.settings, nameOf: (key: string) => this.allAuthors()[key]?.name });
+    const pdfDeps = () => ({ styles: () => this.styleSnapshot, colors: () => this.settings, nameOf: (key: string) => this.allAuthors()[key]?.name, hands: this.hands });
     const read = () => this.readNote(file);
     const run = async (o: PdfOptions) => {
       const css = await this.app.vault.adapter.read(normalizePath(`${this.manifest.dir}/styles.css`)).catch(() => "");

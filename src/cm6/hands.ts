@@ -285,10 +285,10 @@ export function handsBodyVars(h: HandsSettings): Record<string, string> {
     "--rk-hands-tint": `${Math.min(MAX_TINT, Math.max(0, h.tint))}%`,
     ...groupVars(h.groups.default ?? emptyGroup(), "default", "user"),
   };
-  for (const [fam, stack] of Object.entries(h.familyFont)) if (stack.trim()) out[fontVar("fam", fam)] = stack.trim();
+  for (const [fam, stack] of Object.entries(h.familyFont)) if (stack.trim()) out[fontVar("fam", fam)] = leadStack(stack);
   for (const [key, stack] of Object.entries(h.modelFont)) {
     if (!stack.trim()) continue;
-    out[key.startsWith("@") ? fontVar("key", key.slice(1)) : fontVar("model", key)] = stack.trim();
+    out[key.startsWith("@") ? fontVar("key", key.slice(1)) : fontVar("model", key)] = leadStack(stack);
   }
   return out;
 }
@@ -300,12 +300,12 @@ export function handsLangVars(h: HandsSettings, lang: string | null): { lang: st
   return { lang, group, vars: group ? groupVars(h.groups[group], group, "lang") : {} };
 }
 
-/** The `--rk-f` of AI text: its model's font, its key's, or its family's, when one is set. */
+/** The `--rk-f` of AI text: its model's font, its key's, or its family's, when one is set; with a trailing comma, as it goes before the AI stack. */
 export function aiFontRef(h: Pick<HandsSettings, "enabled" | "familyFont" | "modelFont"> | undefined, id?: string, key?: string, family?: string): string | undefined {
   if (!h?.enabled) return undefined;
-  if (id && h.modelFont[id]?.trim()) return `var(${fontVar("model", id)})`;
-  if (key && h.modelFont[`@${key}`]?.trim()) return `var(${fontVar("key", key)})`;
-  if (family && h.familyFont[family]?.trim()) return `var(${fontVar("fam", family)})`;
+  if (id && h.modelFont[id]?.trim()) return `var(${fontVar("model", id)}),`;
+  if (key && h.modelFont[`@${key}`]?.trim()) return `var(${fontVar("key", key)}),`;
+  if (family && h.familyFont[family]?.trim()) return `var(${fontVar("fam", family)}),`;
   return undefined;
 }
 
@@ -331,6 +331,16 @@ export interface FaceSpec {
 
 // Not fangsong: Windows has a font named FangSong, which is what a stack usually means by it.
 const GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-\w+|math|emoji|-apple-system|BlinkMacSystemFont)$/i;
+
+/**
+ * A family's or a model's font, which goes before the AI stack: without its
+ * generic families, which would take every character the fonts lack. One of
+ * nothing but generic families stays as written.
+ */
+function leadStack(stack: string): string {
+  const kept = stack.split(",").map((s) => s.trim()).filter((s) => s && !GENERIC.test(s));
+  return kept.length ? kept.join(", ") : stack.trim();
+}
 
 /** The families of a stack, unquoted, without generic families and var(). */
 export function stackFamilies(stack: string): string[] {
@@ -408,8 +418,8 @@ export function handsCss(h: HandsSettings, opts: { langGroups?: boolean } = {}):
   const body = handsBodyVars({ ...h, groups: { ...h.groups, default: plain(h.groups.default ?? emptyGroup()) } });
   const out = [`body {\n${decls(body)}\n}`];
   // Classes stand in for the variables the plugin sets on each piece of AI text.
-  for (const [fam, stack] of Object.entries(h.familyFont)) if (stack.trim()) out.push(`.rk-fam-${fam} { --rk-f: var(${fontVar("fam", fam)}); }`);
-  for (const [id, stack] of Object.entries(h.modelFont)) if (stack.trim() && !id.startsWith("@")) out.push(`.rk-model-${slug(id)} { --rk-f: var(${fontVar("model", id)}); }`);
+  for (const [fam, stack] of Object.entries(h.familyFont)) if (stack.trim()) out.push(`.rk-fam-${fam} { --rk-f: var(${fontVar("fam", fam)}),; }`);
+  for (const [id, stack] of Object.entries(h.modelFont)) if (stack.trim() && !id.startsWith("@")) out.push(`.rk-model-${slug(id)} { --rk-f: var(${fontVar("model", id)}),; }`);
   if (opts.langGroups) {
     for (const [tag, g] of Object.entries(h.groups)) {
       if (tag === "default") continue;
@@ -418,6 +428,21 @@ export function handsCss(h: HandsSettings, opts: { langGroups?: boolean } = {}):
     }
   }
   return out.join("\n");
+}
+
+/**
+ * The plugin's stylesheet for a site with no plugin to put .rk-hands on the
+ * body (Obsidian Publish): the Hands rules apply to every page, the body text
+ * rules only when `bodyText` is on, and a language comes from the page's own
+ * `lang` instead of the .rk-lang the plugin sets.
+ */
+export function ungateHands(css: string, bodyText: boolean): string {
+  return css
+    .split("body.rk-hands.rk-hands-text")
+    .join(bodyText ? "body" : "body.rk-hands-text-off")
+    .replace(/body\.rk-hands(?![\w-])/g, "body")
+    .split(".rk-lang:lang(")
+    .join(":lang(");
 }
 
 /** `key = font` lines, as the family and model font settings are written. */

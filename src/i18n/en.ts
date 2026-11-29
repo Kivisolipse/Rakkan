@@ -357,8 +357,8 @@ export const en: Record<string, string> = {
   "可换用其他字体，或为 AI 文字改用下划线样式、调高家族色比例。":
     "Choose another font, or use the underline style for AI text or a higher family colour share.",
   "按家族或模型指定 AI 字体": "AI font by family or model",
-  "每行一项：家族、模型 ID 或 @key = 字体栈。模型优先于家族。":
-    "One per line: family, model ID or @key = font stack. A model takes precedence over its family.",
+  "每行一项：家族、模型 ID 或 @key = 字体栈。模型优先于家族；字体中没有的字符使用 AI 字体栈。":
+    "One per line: family, model ID or @key = font stack. A model takes precedence over its family; characters the fonts lack use the AI stack.",
   "库里的字体文件": "Font files in the vault",
   "加载库中的字体文件（.ttf、.otf、.woff、.woff2），在字体栈中按名称使用。中文字体文件较大，建议使用 woff2 或子集，并会占用同步空间。iPhone 和 iPad 只能用这种方式使用系统以外的字体。":
     "Loads font files from the vault (.ttf, .otf, .woff, .woff2) for use by name in font stacks. Chinese fonts are large: woff2 or a subset is recommended, and they take up sync space. On iPhone and iPad this is the only way to use fonts the system does not provide.",

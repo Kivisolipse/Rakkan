@@ -24,14 +24,14 @@ export class HandsFonts {
   }
 
   /** Make `doc` hold exactly the faces the settings ask for; resolves once they have loaded or failed. */
-  async sync(h: HandsSettings | null, doc: Document = document): Promise<void> {
+  async sync(h: HandsSettings | null, doc: Document): Promise<void> {
     const specs = this.specs(h);
     const key = JSON.stringify(specs);
     const had = this.loaded.get(doc);
     if (had?.key === key) return;
     this.drop(doc);
     if (!specs.length) return;
-    const FontFaceOf = (doc.defaultView as (Window & typeof globalThis) | null)?.FontFace;
+    const FontFaceOf = doc.defaultView?.FontFace;
     if (!FontFaceOf) return;
     const faces: FontFace[] = [];
     for (const s of specs) {

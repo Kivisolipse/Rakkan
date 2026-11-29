@@ -77,7 +77,7 @@ function carryWords(original: string, owners: string, edited: string, before: st
   const a = tokenize(original);
   const b = tokenize(edited);
   const pairs = lcs(a, b);
-  if (!pairs) return { owners: "A".repeat(edited.length), changed: edited === original ? 0 : 1, from: new Array(edited.length).fill(-1) };
+  if (!pairs) return { owners: "A".repeat(edited.length), changed: edited === original ? 0 : 1, from: new Array<number>(edited.length).fill(-1) };
   const start: number[] = [];
   let at = 0;
   for (const t of a) {
