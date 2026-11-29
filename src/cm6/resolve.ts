@@ -15,6 +15,7 @@ import {
 } from "../core";
 import { t } from "../i18n";
 import { DEFAULT_COLORS, familyStyle } from "./colors";
+import { aiFontRef, type HandsSettings } from "./hands";
 
 /** How AI and quoted text is shown. The text itself is coloured; nothing is highlighted. */
 export const STYLES = ["color", "gradient", "rainbow", "underline", "none"] as const;
@@ -35,6 +36,8 @@ export interface StyleSettings {
   extraPrefixes: ExtraPrefix[];
   /** The author book. A note's own `@key:` lines win over it. */
   authors: Record<string, Author>;
+  /** Hands: the fonts set per family or model, which AI text points at with `--rk-f`. */
+  hands?: Pick<HandsSettings, "enabled" | "familyFont" | "modelFont">;
 }
 
 type Doc = Pick<ParseResult, "blocks" | "definitions">;
@@ -128,6 +131,8 @@ export function resolve(attr: Attr, doc: Doc, s: StyleSettings): Resolved | null
   // styles.css maps the built-in families; one added in the settings is mapped here.
   if (own?.color) out.style = colorStyle(own.color, own.color2);
   else if (!DEFAULT_COLORS[famId]) out.style = familyStyle(famId);
+  const font = aiFontRef(s.hands, id, attr.key, fam?.id);
+  if (font) out.style = `${out.style ? out.style + " " : ""}--rk-f: ${font};`;
   if (id) out.id = id;
   if (fam) out.family = fam.id;
   return out;

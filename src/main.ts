@@ -8,6 +8,8 @@ import { processSection } from "./obsidian/reading";
 import { processWithoutLines } from "./obsidian/embeds";
 import { DEFAULT_SETTINGS, RakkanSettingTab, type RakkanSettings } from "./obsidian/settings";
 import { colorVars } from "./cm6/colors";
+import { loadHands } from "./cm6/hands";
+import { HandsView } from "./obsidian/hands";
 import { DiagnosticsModal, statusText } from "./obsidian/statusbar";
 import { NativeSearch } from "./obsidian/search";
 import { NoteSearchModal, PlainNotes, VaultSearchModal } from "./obsidian/searchwindow";
@@ -41,11 +43,14 @@ export default class RakkanPlugin extends Plugin {
   private nativeSearch: NativeSearch | null = null;
   private omnisearchCompat: OmnisearchCompat | null = null;
   private plainNotes = new PlainNotes(this.app);
+  /** Hands: the body classes, the font faces, the note's language on its containers. */
+  private hands = new HandsView(this.app);
 
   override async onload() {
     await this.loadSettings();
     await this.reloadBook();
 
+    this.addChild(this.hands);
     this.applyAppearance();
     // The colours differ between the light and the dark theme.
     this.registerEvent(this.app.workspace.on("css-change", () => this.applyColors()));
@@ -57,6 +62,7 @@ export default class RakkanPlugin extends Plugin {
         hideMarkers: (state) => this.settings.hideMarkers && (state.field(editorLivePreviewField, false) ?? false),
         stripOnCopy: () => this.settings.stripOnCopy,
         autoAnnotate: () => this.settings.autoAnnotate,
+        contentAttributes: this.hands.editorAttrs,
       }),
     );
     this.registerEditorExtension([liveMath(() => this.styleSnapshot), liveCodeCopy()]);
@@ -72,6 +78,7 @@ export default class RakkanPlugin extends Plugin {
       // PDF export renders the pieces itself and colours them with their real lines.
       if (el.closest(".rk-export")) return;
       const deps = { styles: () => this.styleSnapshot };
+      this.hands.section(el, ctx);
       if (ctx.getSectionInfo(el)) {
         processSection(el, ctx, deps);
         anchorSoon();
@@ -564,6 +571,7 @@ export default class RakkanPlugin extends Plugin {
     this.applyColors();
     document.body.toggleClass("rk-mode-writing", this.settings.mode === "writing");
     document.body.toggleClass("rk-mode-review", this.settings.mode === "review");
+    this.hands.set(this.settings.hands);
   }
 
   /** Set the colour variables for the current theme on the body; Obsidian copies them into popout windows. */
@@ -590,7 +598,8 @@ export default class RakkanPlugin extends Plugin {
   }
 
   async loadSettings() {
-    this.settings = { ...DEFAULT_SETTINGS, ...((await this.loadData()) as Partial<RakkanSettings> | null) };
+    const saved = (await this.loadData()) as Partial<RakkanSettings> | null;
+    this.settings = { ...DEFAULT_SETTINGS, ...saved, hands: loadHands(saved?.hands) };
     setLanguage(this.settings.language, getLanguage());
     // Drop style names that no longer exist (the old background styles).
     const s = this.settings;

@@ -31,6 +31,8 @@ export interface RakkanEditorConfig {
   stripOnCopy: () => boolean;
   /** Wrap what the user types inside AI regions in `@@…@@`. */
   autoAnnotate: () => boolean;
+  /** Attributes for the content element (the note's language, for Hands); asked again on every update, so keep it cheap. */
+  contentAttributes?: (view: EditorView) => Record<string, string> | null;
 }
 
 /** Dispatch to force a redraw after settings change. */
@@ -452,8 +454,7 @@ function columnAnchor() {
             if (m.x === this.x && m.w === this.w) return;
             this.x = m.x;
             this.w = m.w;
-            view.dom.style.setProperty("--rk-x", `${m.x}px`);
-            view.dom.style.setProperty("--rk-w", `${m.w}px`);
+            view.dom.setCssProps({ "--rk-x": `${m.x}px`, "--rk-w": `${m.w}px` });
           },
         });
       }
@@ -469,6 +470,7 @@ export function rakkanEditor(cfg: RakkanEditorConfig): Extension {
     imeFlush(cfg),
     collapseField(cfg),
     decorations(cfg),
+    cfg.contentAttributes ? EditorView.contentAttributes.of(cfg.contentAttributes) : [],
     EditorView.domEventHandlers({
       copy: copyHandler(cfg, false),
       cut: copyHandler(cfg, true),

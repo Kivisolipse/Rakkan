@@ -4,6 +4,7 @@ import { BUILTIN_FAMILIES, type ExtraPrefix } from "../core";
 import { STYLES, type StyleName, type StyleSettings } from "../cm6/resolve";
 import type RakkanPlugin from "../main";
 import { DEFAULT_COLORS, type ColorPair } from "../cm6/colors";
+import { DEFAULT_HANDS, type HandsSettings } from "../cm6/hands";
 import { setLanguage, t, type Language } from "../i18n";
 import { hint } from "./hint";
 import { hasOmnisearch } from "./omnisearch";
@@ -37,6 +38,8 @@ export interface RakkanSettings extends Omit<StyleSettings, "authors"> {
   sourceOpacity: number;
   /** The last options of "导出为 PDF". */
   pdf: PdfOptions;
+  /** Hands: a typeface for each kind of author. */
+  hands: HandsSettings;
 }
 
 export const DEFAULT_SETTINGS: RakkanSettings = {
@@ -62,6 +65,7 @@ export const DEFAULT_SETTINGS: RakkanSettings = {
   pdf: DEFAULT_PDF,
   bookPath: "AUTHORS.md",
   language: "auto",
+  hands: DEFAULT_HANDS,
 };
 
 const styleLabels = (): Record<StyleName, string> => ({

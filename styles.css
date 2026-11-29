@@ -133,6 +133,119 @@ body.rk-mode-writing .rk-style-rainbow {
   opacity: calc(0.4 + 0.6 * var(--rk-strength));
 }
 
+/* ── Hands: a typeface for each kind of author ───────────────── */
+
+/*
+ * The human hand in kaiti, the AI in a sans, quotes in a book serif (in
+ * Japanese kyokasho, gothic and mincho; in Korean gungseo, gothic and myeongjo).
+ * Off unless enabled in the settings, which puts .rk-hands on the body, and
+ * .rk-hands-text when human body text changes as well.
+ *
+ * Every variable is optional; one that is not set falls through to the next.
+ *   Set by the plugin, only for what the settings fill in:
+ *     on the body         --rk-user-<prop>-<role>     the default group
+ *                         --rk-font-fam-<family>, --rk-font-model-<model>, --rk-font-key-<key>
+ *                         --rk-hands-tint             share of the family colour in review mode
+ *     on a note's content --rk-lang-<prop>-<role>     the group of the note's language
+ *     on AI text          --rk-f                      a family's or a model's font
+ *   For themes and snippets:
+ *                         --rk-<prop>-<role>-default
+ * <prop> is font, weight, size-adjust, tracking, features or variations;
+ * <role> is human, ai or quote. --rk-{user,lang}-script-<role> holds the family
+ * the plugin puts together from per-script fonts, with a trailing comma, and
+ * goes before the stack.
+ * Order: model, family, note language, user default, theme default, built-in.
+ * The stacks hold plain font lists: a var() inside one set on the body would be
+ * resolved there, and a note's language could no longer change it.
+ */
+
+body {
+  --rk-hands-human-builtin: "LXGW WenKai Screen", "LXGW WenKai", "霞鹜文楷", "LXGW WenKai GB", KaiTi, "Kaiti SC", STKaiti, serif;
+  --rk-hands-ai-builtin: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans", "Microsoft YaHei UI", "Yu Gothic UI", "Noto Sans CJK SC", sans-serif;
+  --rk-hands-quote-builtin: "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "Hiragino Mincho ProN", "Yu Mincho", serif;
+}
+
+/* A note that names its language gets that language's built-in fonts. */
+:where(.rk-lang:lang(zh-Hant)) {
+  --rk-hands-human-builtin: "LXGW WenKai TC", "TW-Kai", BiauKai, "標楷體", DFKai-SB, "Kaiti TC", serif;
+  --rk-hands-ai-builtin: system-ui, -apple-system, "Segoe UI", "PingFang TC", "Microsoft JhengHei UI", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+  --rk-hands-quote-builtin: "Source Han Serif TC", "Noto Serif TC", "Noto Serif CJK TC", "Songti TC", PMingLiU, MingLiU, serif;
+}
+
+:where(.rk-lang:lang(ja)) {
+  --rk-hands-human-builtin: "Klee One", Klee, "UD Digi Kyokasho N-R", "UD デジタル 教科書体 N-R", "LXGW WenKai Screen", "LXGW WenKai", "LXGW WenKai GB", serif;
+  --rk-hands-ai-builtin: "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", "Noto Sans CJK JP", sans-serif;
+  --rk-hands-quote-builtin: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", "Noto Serif CJK JP", serif;
+}
+
+:where(.rk-lang:lang(ko)) {
+  --rk-hands-human-builtin: GungSeo, "궁서체", Gungsuh, "궁서", "Nanum Brush Script", serif;
+  --rk-hands-ai-builtin: "Apple SD Gothic Neo", "Malgun Gothic", "맑은 고딕", "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
+  --rk-hands-quote-builtin: AppleMyungjo, Batang, "바탕", "Noto Serif KR", "Noto Serif CJK KR", serif;
+}
+
+:where(.rk-lang:lang(en)) {
+  --rk-hands-human-builtin: Literata, Georgia, serif;
+  --rk-hands-ai-builtin: Inter, system-ui, "Segoe UI", sans-serif;
+  --rk-hands-quote-builtin: "Iowan Old Style", Palatino, "Palatino Linotype", serif;
+}
+
+/* AI text */
+body.rk-hands :where(.rk-ai) {
+  font-family: var(--rk-f, var(--rk-lang-script-ai, var(--rk-user-script-ai,)) var(--rk-lang-font-ai, var(--rk-user-font-ai, var(--rk-font-ai-default, var(--rk-hands-ai-builtin)))));
+  font-weight: var(--rk-lang-weight-ai, var(--rk-user-weight-ai, var(--rk-weight-ai-default)));
+  font-size-adjust: var(--rk-lang-size-adjust-ai, var(--rk-user-size-adjust-ai, var(--rk-size-adjust-ai-default)));
+  letter-spacing: var(--rk-lang-tracking-ai, var(--rk-user-tracking-ai, var(--rk-tracking-ai-default)));
+  font-feature-settings: var(--rk-lang-features-ai, var(--rk-user-features-ai, var(--rk-features-ai-default)));
+  font-variation-settings: var(--rk-lang-variations-ai, var(--rk-user-variations-ai, var(--rk-variations-ai-default)));
+}
+
+/* Quotes */
+body.rk-hands :where(.rk-quote) {
+  font-family: var(--rk-lang-script-quote, var(--rk-user-script-quote,)) var(--rk-lang-font-quote, var(--rk-user-font-quote, var(--rk-font-quote-default, var(--rk-hands-quote-builtin))));
+  font-weight: var(--rk-lang-weight-quote, var(--rk-user-weight-quote, var(--rk-weight-quote-default)));
+  font-size-adjust: var(--rk-lang-size-adjust-quote, var(--rk-user-size-adjust-quote, var(--rk-size-adjust-quote-default)));
+  letter-spacing: var(--rk-lang-tracking-quote, var(--rk-user-tracking-quote, var(--rk-tracking-quote-default)));
+  font-feature-settings: var(--rk-lang-features-quote, var(--rk-user-features-quote, var(--rk-features-quote-default)));
+  font-variation-settings: var(--rk-lang-variations-quote, var(--rk-user-variations-quote, var(--rk-variations-quote-default)));
+}
+
+/* The human hand: the author's own words in AI text, and with .rk-hands-text all human-written text. */
+body.rk-hands :where(.rk-island),
+body.rk-hands.rk-hands-text :where(.markdown-source-view .cm-content, .markdown-rendered, .rk-lang) {
+  font-family: var(--rk-lang-script-human, var(--rk-user-script-human,)) var(--rk-lang-font-human, var(--rk-user-font-human, var(--rk-font-human-default, var(--rk-hands-human-builtin))));
+  font-weight: var(--rk-lang-weight-human, var(--rk-user-weight-human, var(--rk-weight-human-default)));
+  font-size-adjust: var(--rk-lang-size-adjust-human, var(--rk-user-size-adjust-human, var(--rk-size-adjust-human-default)));
+  letter-spacing: var(--rk-lang-tracking-human, var(--rk-user-tracking-human, var(--rk-tracking-human-default)));
+  font-feature-settings: var(--rk-lang-features-human, var(--rk-user-features-human, var(--rk-features-human-default)));
+  font-variation-settings: var(--rk-lang-variations-human, var(--rk-user-variations-human, var(--rk-variations-human-default)));
+}
+
+/* Fonts with different ascents on one line would make it taller than the others. */
+body.rk-hands :where(span.rk-ai, span.rk-quote, span.rk-island) {
+  line-height: 1;
+}
+
+/* Code stays monospaced. Same weight as the rules above: being later is what makes it win. */
+body.rk-hands :where(code, pre, kbd, .cm-inline-code, .HyperMD-codeblock) :where(.rk-ai, .rk-quote, .rk-island),
+body.rk-hands :where(code.rk, pre.rk) {
+  font-family: var(--font-monospace);
+  font-weight: inherit;
+  font-size-adjust: inherit;
+  letter-spacing: inherit;
+  font-feature-settings: inherit;
+  font-variation-settings: inherit;
+}
+
+/* Coloured text takes only a little of its family's colour in review mode, and none in writing mode. Low weight on purpose: a link's own colour still wins. */
+body.rk-hands :where(.rk-ai, .rk-quote):where(.rk-style-color) {
+  color: color-mix(in oklch, var(--rk-c, #8b5cf6) var(--rk-hands-tint, 22%), var(--text-normal));
+}
+
+body.rk-hands:where(.rk-mode-writing) :where(.rk-ai, .rk-quote):where(.rk-style-color) {
+  color: inherit;
+}
+
 /* ── Markers ─────────────────────────────────────────────────── */
 
 .rk-mark {

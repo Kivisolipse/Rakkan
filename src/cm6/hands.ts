@@ -1,0 +1,433 @@
+// Hands: a typeface for each kind of author (the human hand in kaiti, the AI
+// in a sans, quotes in a book serif). Pure, like colors.ts: the settings, the
+// variables the plugin sets, the language of a note and the font faces to load
+// are worked out here; styles.css does the rest.
+
+import { slug } from "./resolve";
+
+export const ROLES = ["human", "ai", "quote"] as const;
+export type Role = (typeof ROLES)[number];
+
+export const SCRIPTS = ["latin", "greekCyrillic", "han", "kana", "hangul", "cjkPunct"] as const;
+export type ScriptId = (typeof SCRIPTS)[number];
+
+/** One kind of author's type. An empty field sets nothing, so a theme's default or the built-in one shows. */
+export interface HandsRole {
+  /** A font-family stack. */
+  stack: string;
+  /** Fonts for single scripts, put together into one family that goes first in the stack. */
+  perScript?: Partial<Record<ScriptId, string>>;
+  weight?: string;
+  /** font-size-adjust */
+  sizeAdjust?: string;
+  letterSpacing?: string;
+  /** font-feature-settings, e.g. `"palt"` for Japanese. */
+  features?: string;
+  /** font-variation-settings */
+  variations?: string;
+}
+
+export type HandsGroup = Record<Role, HandsRole>;
+
+/** A font file in the vault, loaded under `family`. */
+export interface VaultFont {
+  family: string;
+  path: string;
+}
+
+export interface HandsSettings {
+  enabled: boolean;
+  /** Human-written body text in the human font too, not only the islands in AI text. */
+  bodyText: boolean;
+  /** Share of the family colour in review mode, 0–60 (percent). */
+  tint: number;
+  /** The frontmatter field that gives a note's language. */
+  langKey: string;
+  /** "default" and any BCP 47 tag. */
+  groups: Record<string, HandsGroup>;
+  /** AI font per family id. */
+  familyFont: Record<string, string>;
+  /** AI font per model ID or `@key`. */
+  modelFont: Record<string, string>;
+  vaultFonts: VaultFont[];
+}
+
+export const MAX_TINT = 60;
+
+export const emptyGroup = (): HandsGroup => ({ human: { stack: "" }, ai: { stack: "" }, quote: { stack: "" } });
+
+export const DEFAULT_HANDS: HandsSettings = {
+  enabled: false,
+  bodyText: false,
+  tint: 22,
+  langKey: "lang",
+  groups: { default: emptyGroup() },
+  familyFont: {},
+  modelFont: {},
+  vaultFonts: [],
+};
+
+/** Saved settings over the defaults, whatever shape an older or hand-edited data.json left them in. */
+export function loadHands(saved: unknown): HandsSettings {
+  const s = (saved && typeof saved === "object" ? saved : {}) as Partial<HandsSettings>;
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  const role = (v: unknown): HandsRole => {
+    const r = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+    const out: HandsRole = { stack: str(r.stack) };
+    for (const k of ["weight", "sizeAdjust", "letterSpacing", "features", "variations"] as const) if (str(r[k])) out[k] = str(r[k]);
+    if (r.perScript && typeof r.perScript === "object") {
+      const ps: Partial<Record<ScriptId, string>> = {};
+      for (const id of SCRIPTS) {
+        const v = str((r.perScript as Record<string, unknown>)[id]);
+        if (v) ps[id] = v;
+      }
+      if (Object.keys(ps).length) out.perScript = ps;
+    }
+    return out;
+  };
+  const groups: Record<string, HandsGroup> = {};
+  for (const [tag, g] of Object.entries(s.groups && typeof s.groups === "object" ? s.groups : {})) {
+    const key = tag === "default" ? tag : normalizeLang(tag);
+    if (!key) continue;
+    const gg = (g && typeof g === "object" ? g : {}) as Record<string, unknown>;
+    groups[key] = { human: role(gg.human), ai: role(gg.ai), quote: role(gg.quote) };
+  }
+  groups.default ??= emptyGroup();
+  const record = (v: unknown) =>
+    Object.fromEntries(Object.entries(v && typeof v === "object" ? v : {}).filter((e): e is [string, string] => typeof e[1] === "string" && !!e[1].trim()));
+  const tint = typeof s.tint === "number" && isFinite(s.tint) ? Math.min(MAX_TINT, Math.max(0, s.tint)) : DEFAULT_HANDS.tint;
+  return {
+    enabled: s.enabled === true,
+    bodyText: s.bodyText === true,
+    tint,
+    langKey: str(s.langKey).trim() || DEFAULT_HANDS.langKey,
+    groups,
+    familyFont: record(s.familyFont),
+    modelFont: record(s.modelFont),
+    vaultFonts: Array.isArray(s.vaultFonts)
+      ? s.vaultFonts.filter((f): f is VaultFont => !!f && typeof f.family === "string" && typeof f.path === "string" && !!f.family.trim() && !!f.path.trim())
+      : [],
+  };
+}
+
+// ── Presets ───────────────────────────────────────────────────────────
+
+export const PRESETS = ["zh-Hans", "zh-Hant", "ja", "ko", "en", "mixed"] as const;
+export type PresetId = (typeof PRESETS)[number];
+
+const KAI = `"LXGW WenKai Screen", "LXGW WenKai", "霞鹜文楷", "LXGW WenKai GB", KaiTi, "Kaiti SC", STKaiti, serif`;
+const HEI = `system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif`;
+const SONG = `"Source Han Serif SC", "Noto Serif SC", "Noto Serif CJK SC", "Songti SC", STSong, SimSun, serif`;
+
+/** The three stacks of each preset: kaiti, sans and serif, and their counterparts in each script. */
+export const PRESET_STACKS: Record<PresetId, Record<Role, string>> = {
+  "zh-Hans": { human: KAI, ai: HEI, quote: SONG },
+  "zh-Hant": {
+    human: `"LXGW WenKai TC", "TW-Kai", BiauKai, "標楷體", DFKai-SB, "Kaiti TC", serif`,
+    ai: `system-ui, -apple-system, "Segoe UI", "PingFang TC", "Microsoft JhengHei UI", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif`,
+    quote: `"Source Han Serif TC", "Noto Serif TC", "Noto Serif CJK TC", "Songti TC", PMingLiU, MingLiU, serif`,
+  },
+  ja: {
+    human: `"Klee One", Klee, "UD Digi Kyokasho N-R", "UD デジタル 教科書体 N-R", "LXGW WenKai Screen", "LXGW WenKai", "LXGW WenKai GB", serif`,
+    ai: `"Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", "Noto Sans CJK JP", sans-serif`,
+    quote: `"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", "Noto Serif CJK JP", serif`,
+  },
+  ko: {
+    human: `GungSeo, "궁서체", Gungsuh, "궁서", "Nanum Brush Script", serif`,
+    ai: `"Apple SD Gothic Neo", "Malgun Gothic", "맑은 고딕", "Noto Sans KR", "Noto Sans CJK KR", sans-serif`,
+    quote: `AppleMyungjo, Batang, "바탕", "Noto Serif KR", "Noto Serif CJK KR", serif`,
+  },
+  en: {
+    human: `Literata, Georgia, serif`,
+    ai: `Inter, system-ui, "Segoe UI", sans-serif`,
+    quote: `"Iowan Old Style", Palatino, "Palatino Linotype", serif`,
+  },
+  mixed: {
+    human: `Literata, ${KAI}`,
+    ai: `Inter, ${HEI}`,
+    quote: `"Iowan Old Style", Palatino, "Palatino Linotype", ${SONG}`,
+  },
+};
+
+/** A group with a preset's stacks and nothing else. */
+export function presetGroup(id: PresetId): HandsGroup {
+  const p = PRESET_STACKS[id];
+  return { human: { stack: p.human }, ai: { stack: p.ai }, quote: { stack: p.quote } };
+}
+
+/** The preset that fits a language tag, for a newly added group. */
+export function presetFor(tag: string): PresetId | null {
+  for (const id of PRESETS) if (id !== "mixed" && (tag === id || tag.startsWith(id + "-"))) return id;
+  if (tag === "zh" || /^zh-(CN|SG|MY)$/.test(tag)) return "zh-Hans";
+  if (/^zh-(TW|HK|MO)$/.test(tag)) return "zh-Hant";
+  return null;
+}
+
+// ── Languages ─────────────────────────────────────────────────────────
+
+/** A BCP 47 tag in its usual case (`zh-Hant-TW`, `en-US`), or null when it is not one. */
+export function normalizeLang(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const parts = raw.trim().replace(/_/g, "-").split("-");
+  if (!/^[a-z]{2,8}$/i.test(parts[0] ?? "")) return null;
+  if (parts.some((p) => !/^[a-z0-9]{1,8}$/i.test(p))) return null;
+  return parts
+    .map((p, i) => {
+      if (i === 0) return p.toLowerCase();
+      if (/^[a-z]{4}$/i.test(p)) return p[0].toUpperCase() + p.slice(1).toLowerCase();
+      if (/^[a-z]{2}$/i.test(p) || /^\d{3}$/.test(p)) return p.toUpperCase();
+      return p.toLowerCase();
+    })
+    .join("-");
+}
+
+/** The group for a note in `lang`: the tag itself, then shorter ones; Chinese by region falls back on its script. */
+export function matchGroup(groups: Record<string, unknown>, lang: string | null): string | null {
+  if (!lang) return null;
+  const tries: string[] = [];
+  const parts = lang.split("-");
+  for (let n = parts.length; n > 0; n--) tries.push(parts.slice(0, n).join("-"));
+  if (parts[0] === "zh" && !parts.some((p) => p === "Hans" || p === "Hant")) {
+    const region = parts.find((p, i) => i > 0 && /^[A-Z]{2}$/.test(p));
+    const script = region && /^(TW|HK|MO)$/.test(region) ? "zh-Hant" : region ? "zh-Hans" : null;
+    if (script) tries.splice(tries.length - 1, 0, script);
+  }
+  return tries.find((t) => t !== "default" && t in groups) ?? null;
+}
+
+/**
+ * The value of `key` in a note's frontmatter, from the text of the note (or its
+ * start). Only plain `key: value` lines and a first list item are read, which
+ * is all a language needs.
+ */
+export function frontmatterValue(text: string, key: string): string | null {
+  if (!text.startsWith("---")) return null;
+  const lines = text.split(/\r?\n/);
+  if (lines[0].trim() !== "---") return null;
+  const unquote = (v: string) => v.trim().replace(/^(["'])(.*)\1$/, "$2").trim();
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.trim() === "---" || line.trim() === "...") break;
+    const colon = line.indexOf(":");
+    if (colon <= 0 || /^\s/.test(line)) continue;
+    if (unquote(line.slice(0, colon)) !== key) continue;
+    let value = line.slice(colon + 1).trim();
+    if (value.startsWith("[")) value = value.slice(1, value.indexOf("]") < 0 ? undefined : value.indexOf("]")).split(",")[0];
+    else if (!value) {
+      const item = /^\s*-\s+(.*)$/.exec(lines[i + 1] ?? "");
+      value = item ? item[1] : "";
+    }
+    return unquote(value.replace(/\s+#.*$/, "")) || null;
+  }
+  return null;
+}
+
+/** The language a frontmatter object (from the metadata cache) gives. */
+export function frontmatterLang(fm: unknown, key: string): string | null {
+  if (!fm || typeof fm !== "object") return null;
+  const v = (fm as Record<string, unknown>)[key];
+  return normalizeLang(Array.isArray(v) ? v[0] : v);
+}
+
+// ── Variables ─────────────────────────────────────────────────────────
+
+/** Each field of a role and the word for it in the variable names. */
+const PROPS = [
+  ["stack", "font"],
+  ["weight", "weight"],
+  ["sizeAdjust", "size-adjust"],
+  ["letterSpacing", "tracking"],
+  ["features", "features"],
+  ["variations", "variations"],
+] as const;
+
+const ROLE_LABEL: Record<Role, string> = { human: "Human", ai: "AI", quote: "Quote" };
+
+/** The family a role's per-script fonts are put together under. */
+export const scriptFamily = (role: Role, group: string) => `Rakkan ${ROLE_LABEL[role]} · ${group}`;
+
+const hasScripts = (r: HandsRole) => Object.values(r.perScript ?? {}).some((v) => !!v?.trim());
+
+/**
+ * The variables one group sets: `--rk-user-…` for the default group, `--rk-lang-…`
+ * for a language. Values are plain font lists, never var(): one set on the body
+ * would be resolved there, out of reach of a note's language. The per-script
+ * family has a variable of its own, with a trailing comma, that styles.css puts
+ * before the stack.
+ */
+function groupVars(group: HandsGroup, tag: string, scope: "user" | "lang"): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const role of ROLES) {
+    const r = group[role];
+    if (hasScripts(r)) out[`--rk-${scope}-script-${role}`] = `"${scriptFamily(role, tag)}",`;
+    for (const [field, word] of PROPS) {
+      const value = (r[field] ?? "").trim();
+      if (value) out[`--rk-${scope}-${word}-${role}`] = value;
+    }
+  }
+  return out;
+}
+
+/** Every variable a group can set, to clear the ones no longer set. */
+export function allGroupKeys(scope: "user" | "lang"): string[] {
+  return ROLES.flatMap((role) => [`--rk-${scope}-script-${role}`, ...PROPS.map(([, word]) => `--rk-${scope}-${word}-${role}`)]);
+}
+
+/** The variable that holds the AI font of a family, a model or a `@key`. */
+export function fontVar(kind: "fam" | "model" | "key", name: string): string {
+  return `--rk-font-${kind}-${kind === "fam" ? name : slug(name)}`;
+}
+
+/** The variables on the body: the default group, the family and model fonts, the tint. Nothing while Hands is off. */
+export function handsBodyVars(h: HandsSettings): Record<string, string> {
+  if (!h.enabled) return {};
+  const out: Record<string, string> = {
+    "--rk-hands-tint": `${Math.min(MAX_TINT, Math.max(0, h.tint))}%`,
+    ...groupVars(h.groups.default ?? emptyGroup(), "default", "user"),
+  };
+  for (const [fam, stack] of Object.entries(h.familyFont)) if (stack.trim()) out[fontVar("fam", fam)] = stack.trim();
+  for (const [key, stack] of Object.entries(h.modelFont)) {
+    if (!stack.trim()) continue;
+    out[key.startsWith("@") ? fontVar("key", key.slice(1)) : fontVar("model", key)] = stack.trim();
+  }
+  return out;
+}
+
+/** What a note container gets for a note in `lang`: the attribute, and the group's variables when there is a group. */
+export function handsLangVars(h: HandsSettings, lang: string | null): { lang: string; group: string | null; vars: Record<string, string> } | null {
+  if (!h.enabled || !lang) return null;
+  const group = matchGroup(h.groups, lang);
+  return { lang, group, vars: group ? groupVars(h.groups[group], group, "lang") : {} };
+}
+
+/** The `--rk-f` of AI text: its model's font, its key's, or its family's, when one is set. */
+export function aiFontRef(h: Pick<HandsSettings, "enabled" | "familyFont" | "modelFont"> | undefined, id?: string, key?: string, family?: string): string | undefined {
+  if (!h?.enabled) return undefined;
+  if (id && h.modelFont[id]?.trim()) return `var(${fontVar("model", id)})`;
+  if (key && h.modelFont[`@${key}`]?.trim()) return `var(${fontVar("key", key)})`;
+  if (family && h.familyFont[family]?.trim()) return `var(${fontVar("fam", family)})`;
+  return undefined;
+}
+
+// ── Font faces ────────────────────────────────────────────────────────
+
+/** The characters of each script, for `unicode-range`. */
+export const SCRIPT_RANGES: Record<ScriptId, string> = {
+  latin: "U+0000-024F, U+0250-02FF, U+0300-036F, U+1E00-1EFF, U+2C60-2C7F, U+A720-A7FF",
+  greekCyrillic: "U+0370-03FF, U+1F00-1FFF, U+0400-052F, U+1C80-1C8F, U+2DE0-2DFF, U+A640-A69F",
+  han: "U+2E80-2FDF, U+3005-3007, U+3021-3029, U+3038-303B, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+20000-3134F",
+  kana: "U+3040-309F, U+30A0-30FF, U+3190-319F, U+31F0-31FF, U+FF65-FF9F, U+1B000-1B16F",
+  hangul: "U+1100-11FF, U+3130-318F, U+A960-A97F, U+AC00-D7AF, U+D7B0-D7FF, U+FFA0-FFDC",
+  cjkPunct: "U+3000-3004, U+3008-3020, U+3030-3037, U+303C-303F, U+FE30-FE4F, U+FF01-FF64, U+FFE0-FFEF",
+};
+
+/** A FontFace to create: `new FontFace(family, source, { unicodeRange, weight })`. */
+export interface FaceSpec {
+  family: string;
+  source: string;
+  unicodeRange?: string;
+  weight?: string;
+}
+
+const GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-\w+|math|emoji|fangsong|-apple-system|BlinkMacSystemFont)$/i;
+
+/** The families of a stack, unquoted, without generic families and var(). */
+export function stackFamilies(stack: string): string[] {
+  const out: string[] = [];
+  for (const raw of stack.split(",")) {
+    const name = raw.trim().replace(/^(["'])(.*)\1$/, "$2").trim();
+    if (name && !GENERIC.test(name) && !name.startsWith("var(")) out.push(name);
+  }
+  return out;
+}
+
+const quote = (s: string) => `"${s.replace(/["\\]/g, "\\$&")}"`;
+
+/**
+ * The names `local()` might know a font by. It matches a face's full name or
+ * PostScript name, never the family, so try the family as a full name and the
+ * usual spellings of the other two.
+ */
+export function localNames(family: string, bold = false): string[] {
+  const tight = family.replace(/\s+/g, "");
+  const names = bold ? [`${family} Bold`, `${tight}-Bold`, `${tight}Bold`] : [family, `${family} Regular`, tight, `${tight}-Regular`];
+  return [...new Set(names)];
+}
+
+/**
+ * Every face Hands loads: each vault font under its own name, and per role and
+ * group the per-script fonts, as one family made of faces that each cover one
+ * script. A per-script font that names a vault font uses its file, any other
+ * is looked up locally. `url` gives a vault font's address, or null.
+ */
+export function faceSpecs(h: HandsSettings, url: (path: string) => string | null): FaceSpec[] {
+  if (!h.enabled) return [];
+  const out: FaceSpec[] = [];
+  const vault = new Map<string, string>();
+  for (const f of h.vaultFonts) {
+    const u = url(f.path);
+    if (!u) continue;
+    vault.set(f.family.trim(), u);
+    out.push({ family: f.family.trim(), source: `url(${quote(u)})` });
+  }
+  for (const [tag, group] of Object.entries(h.groups)) {
+    for (const role of ROLES) {
+      const family = scriptFamily(role, tag);
+      for (const id of SCRIPTS) {
+        const names = stackFamilies(group[role].perScript?.[id] ?? "");
+        if (!names.length) continue;
+        const unicodeRange = SCRIPT_RANGES[id];
+        const own = names.map((n) => vault.get(n)).filter((u): u is string => !!u);
+        if (own.length) {
+          out.push({ family, source: own.map((u) => `url(${quote(u)})`).join(", "), unicodeRange });
+          continue;
+        }
+        out.push({ family, source: names.flatMap((n) => localNames(n)).map((n) => `local(${quote(n)})`).join(", "), unicodeRange, weight: "400" });
+        out.push({ family, source: names.flatMap((n) => localNames(n, true)).map((n) => `local(${quote(n)})`).join(", "), unicodeRange, weight: "700" });
+      }
+    }
+  }
+  return out;
+}
+
+// ── Stylesheet for pages without the plugin ───────────────────────────
+
+/**
+ * The Hands settings as CSS, for a page outside the app (a Publish site, a
+ * saved web page) or a snippet to share: font stacks only, no font files, and
+ * no per-script families, which need the plugin to load them.
+ */
+export function handsCss(h: HandsSettings, opts: { langGroups?: boolean } = {}): string {
+  if (!h.enabled) return "";
+  const plain = (g: HandsGroup): HandsGroup => ({ human: { ...g.human, perScript: {} }, ai: { ...g.ai, perScript: {} }, quote: { ...g.quote, perScript: {} } });
+  const decls = (vars: Record<string, string>) =>
+    Object.entries(vars)
+      .map(([k, v]) => `  ${k}: ${v};`)
+      .join("\n");
+  const body = handsBodyVars({ ...h, groups: { ...h.groups, default: plain(h.groups.default ?? emptyGroup()) } });
+  const out = [`body {\n${decls(body)}\n}`];
+  // Classes stand in for the variables the plugin sets on each piece of AI text.
+  for (const [fam, stack] of Object.entries(h.familyFont)) if (stack.trim()) out.push(`.rk-fam-${fam} { --rk-f: var(${fontVar("fam", fam)}); }`);
+  for (const [id, stack] of Object.entries(h.modelFont)) if (stack.trim() && !id.startsWith("@")) out.push(`.rk-model-${slug(id)} { --rk-f: var(${fontVar("model", id)}); }`);
+  if (opts.langGroups) {
+    for (const [tag, g] of Object.entries(h.groups)) {
+      if (tag === "default") continue;
+      const vars = groupVars(plain(g), tag, "lang");
+      if (Object.keys(vars).length) out.push(`.rk-lang:lang(${tag}) {\n${decls(vars)}\n}`);
+    }
+  }
+  return out.join("\n");
+}
+
+/** `key = font` lines, as the family and model font settings are written. */
+export function parseFontLines(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of text.split("\n")) {
+    const i = line.indexOf("=");
+    if (i <= 0) continue;
+    const key = line.slice(0, i).trim();
+    const value = line.slice(i + 1).trim();
+    if (key && value) out[key] = value;
+  }
+  return out;
+}
