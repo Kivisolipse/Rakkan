@@ -51,6 +51,12 @@ export class HandsFonts {
     await Promise.all(faces.map((f) => f.load().catch(() => null)));
   }
 
+  /** The documents that hold faces, forgetting those of closed windows. */
+  documents(): Document[] {
+    for (const doc of [...this.loaded.keys()]) if (!doc.defaultView || doc.defaultView.closed) this.loaded.delete(doc);
+    return [...this.loaded.keys()];
+  }
+
   /** Remove the faces from one document. */
   drop(doc: Document) {
     const had = this.loaded.get(doc);

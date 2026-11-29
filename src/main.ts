@@ -647,4 +647,15 @@ export default class RakkanPlugin extends Plugin {
     await this.saveData(this.settings);
     this.refresh();
   }
+
+  /** Load the Hands font faces into a window the workspace does not know of (the settings window). */
+  prepareHands(doc: Document): Promise<void> {
+    return this.hands.prepare(doc);
+  }
+
+  /** Save after a Hands change that fonts and variables carry on their own, without redrawing every note. */
+  async saveHands() {
+    await this.saveData(this.settings);
+    this.applyAppearance();
+  }
 }

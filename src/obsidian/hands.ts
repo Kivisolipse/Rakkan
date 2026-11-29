@@ -2,7 +2,7 @@
 // note's language on the containers that show it (the editor's content element,
 // each section of a reading view). Removes all of it when unloaded.
 
-import { Component, type App, type MarkdownPostProcessorContext } from "obsidian";
+import { Component, MarkdownView, type App, type MarkdownPostProcessorContext } from "obsidian";
 import type { Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { allGroupKeys, DEFAULT_HANDS, frontmatterLang, frontmatterValue, handsBodyVars, handsLangVars, normalizeLang, type HandsSettings } from "../cm6/hands";
@@ -45,13 +45,25 @@ export class HandsView extends Component {
     this.fonts.clear();
   }
 
-  /** Take new settings: body, fonts; editors and reading views are redrawn by the caller. */
+  /**
+   * Take new settings: the body, the fonts, and the language variables of what
+   * is on screen. Notes are not redrawn, so a section that had no language
+   * (Hands was off, or the language field changed) gets one only when the caller
+   * redraws.
+   */
   set(h: HandsSettings) {
     this.h = h;
     this.docLang = new WeakMap();
     this.attrs.clear();
     this.applyBody();
-    for (const doc of this.docs()) void this.fonts.sync(h, doc);
+    for (const doc of new Set([...this.docs(), ...this.fonts.documents()])) {
+      void this.fonts.sync(h, doc);
+      doc.querySelectorAll<HTMLElement>(".rk-lang:not(.cm-content)").forEach((el) => this.setLang(el, el.getAttribute("lang")));
+    }
+    // Editors ask for their attributes again on any update.
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      if (leaf.view instanceof MarkdownView) (leaf.view.editor as unknown as { cm?: EditorView }).cm?.dispatch({});
+    });
   }
 
   /** The documents of the main window and every popout. */

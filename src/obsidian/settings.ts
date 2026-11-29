@@ -6,8 +6,9 @@ import type RakkanPlugin from "../main";
 import { DEFAULT_COLORS, type ColorPair } from "../cm6/colors";
 import { DEFAULT_HANDS, type HandsSettings } from "../cm6/hands";
 import { setLanguage, t, type Language } from "../i18n";
-import { hint } from "./hint";
 import { hasOmnisearch } from "./omnisearch";
+import { HandsPanel } from "./handssettings";
+import { row, type Group, type Row } from "./settingrow";
 
 
 export interface RakkanSettings extends Omit<StyleSettings, "authors"> {
@@ -87,43 +88,26 @@ function parseLines(text: string): Array<[string, string]> {
     });
 }
 
-/**
- * One setting row. Obsidian 1.13+ renders it from getSettingDefinitions(),
- * which also feeds the settings search; older versions draw it in display().
- */
-interface Row {
-  name: string;
-  desc?: string;
-  visible?: () => boolean;
-  render: (setting: Setting) => void;
-}
-
-interface Group {
-  type: "group";
-  heading: string;
-  items: Row[];
-}
-
 const REPO_URL = "https://github.com/Kivisolipse/Rakkan";
 
-/** A row whose explanation sits behind an info icon; the settings search still reads it. */
-function row(name: string, desc: string | undefined, build: (setting: Setting) => unknown): Row {
-  return {
-    name,
-    desc,
-    render: (r) => {
-      if (desc) hint(r.setDesc(""), desc);
-      build(r);
-    },
-  };
-}
-
 export class RakkanSettingTab extends PluginSettingTab {
+  /** The Hands rows keep which language group they edit across redraws. */
+  private hands: HandsPanel;
+
   constructor(
     app: App,
     private plugin: RakkanPlugin,
   ) {
     super(app, plugin);
+    this.hands = new HandsPanel({
+      app,
+      hands: () => this.plugin.settings.hands,
+      familyIds: () => [...BUILTIN_FAMILIES.map((f) => f.id), ...this.plugin.settings.extraPrefixes.map((e) => e.family)],
+      save: () => this.plugin.saveSettings(),
+      saveLight: () => this.plugin.saveHands(),
+      refresh: () => this.refresh(),
+      prepare: (doc) => this.plugin.prepareHands(doc),
+    });
   }
 
   /** Obsidian before 1.13 has no declarative settings and calls this instead. */
@@ -265,6 +249,8 @@ export class RakkanSettingTab extends PluginSettingTab {
           ),
         ],
       },
+
+      this.hands.group(),
 
       {
         type: "group",

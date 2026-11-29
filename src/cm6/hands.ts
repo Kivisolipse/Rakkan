@@ -329,7 +329,8 @@ export interface FaceSpec {
   weight?: string;
 }
 
-const GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-\w+|math|emoji|fangsong|-apple-system|BlinkMacSystemFont)$/i;
+// Not fangsong: Windows has a font named FangSong, which is what a stack usually means by it.
+const GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-\w+|math|emoji|-apple-system|BlinkMacSystemFont)$/i;
 
 /** The families of a stack, unquoted, without generic families and var(). */
 export function stackFamilies(stack: string): string[] {

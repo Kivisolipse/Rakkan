@@ -308,4 +308,84 @@ export const en: Record<string, string> = {
   "{m} 篇仍保留在存档中": "{m} remain in the archive",
   "署名存档已删除": "the authorship archive has been deleted",
   "署名存档未能更新，其中仍含已恢复的条目": "the authorship archive could not be updated and still lists the restored notes",
+
+  // Hands
+  "字迹": "Hands",
+  "按作者种类换字体": "Typeface by kind of author",
+  "人写的文字用楷体，AI 用黑体，引文用宋体；日文、韩文、英文各有对应的字体。只改变显示，不改动笔记。":
+    "Human text in a kaiti, AI text in a sans, quotes in a book serif, with counterparts for Japanese, Korean and English. Changes the display only; notes are not modified.",
+  "正文也用人写的字体": "Human font for body text",
+  "关闭时，仅 AI 文字中的原创部分使用人写的字体。外观设置中指定了正文字体时，正文保持该字体。":
+    "When off, only the human-written parts of AI text use the human font. A text font set in Appearance takes precedence for body text.",
+  "家族色比例": "Family colour share",
+  "审阅模式下，AI 文字和引文混入家族颜色的比例（百分比）。写作模式不着色。":
+    "Percentage of the family colour mixed into AI text and quotes in review mode. Writing mode shows no colour.",
+  "语言字段": "Language property",
+  "笔记 frontmatter 中表示语言的字段，值为 BCP 47 语言标签，如 zh-Hans、ja、en。用于选择字体组。":
+    "The frontmatter property that gives a note's language, as a BCP 47 tag such as zh-Hans, ja or en. Selects the font group.",
+  "字体组": "Font group",
+  "「默认」用于所有笔记。为某一语言建组后，该语言的笔记改用这一组，未填的项沿用「默认」。":
+    "Default applies to all notes. Notes in a language with its own group use that group; empty fields fall back to Default.",
+  "不是有效的语言标签，例如 zh-Hant、ja、en-GB": "Not a valid language tag, such as zh-Hant, ja or en-GB",
+  "删除这一组": "Delete this group",
+  "预设": "Preset",
+  "将三种字体换成预设的字体栈，之后仍可逐项修改。「内置」即三项留空，按笔记的语言使用内置字体。":
+    "Replaces the three stacks with a preset; each can still be edited afterwards. Built-in leaves all three empty and uses the built-in fonts for the note's language.",
+  "内置": "Built-in",
+  "自定义": "Custom",
+  "简体中文：楷体、黑体、宋体": "Simplified Chinese: kaiti, sans, serif",
+  "繁体中文：楷体、黑体、明体": "Traditional Chinese: kaiti, sans, ming",
+  "日文：教科书体、黑体、明朝体": "Japanese: kyokasho, gothic, mincho",
+  "韩文：宫书体、哥特体、明朝体": "Korean: gungseo, gothic, myeongjo",
+  "英文：衬线、无衬线、书籍衬线": "English: serif, sans, book serif",
+  "中英混排": "Chinese and English",
+  "人写": "Human",
+  "引文": "Quote",
+  "人写的文字：AI 文字中的原创部分，以及打开上方选项后的正文。字体栈以逗号分隔，按顺序回退；留空使用内置字体。":
+    "Human-written text: the human parts of AI text, and body text when enabled above. A comma-separated font stack, tried in order; empty uses the built-in fonts.",
+  "AI 写的文字。": "AI-written text.",
+  "引用他人的文字。": "Text quoted from others.",
+  "从系统字体中选": "Choose from system fonts",
+  "字重、字距、OpenType 特性与按文字系统指定的字体": "Weight, spacing, OpenType features and fonts per script",
+  "无法读取系统字体": "System fonts could not be read",
+  "搜索系统字体": "Search system fonts",
+  "按文字系统指定的字体": "Fonts per script",
+  "{name} 未安装": "{name} not installed",
+  "下载霞鹜文楷": "Download LXGW WenKai",
+  "{lang}：人写与 AI 显示为同一字体": "{lang}: human and AI text show in the same font",
+  "{lang}：人写与引文显示为同一字体": "{lang}: human text and quotes show in the same font",
+  "可换用其他字体，或为 AI 文字改用下划线样式、调高家族色比例。":
+    "Choose another font, or use the underline style for AI text or a higher family colour share.",
+  "按家族或模型指定 AI 字体": "AI font by family or model",
+  "每行一项：家族、模型 ID 或 @key = 字体栈。模型优先于家族。":
+    "One per line: family, model ID or @key = font stack. A model takes precedence over its family.",
+  "库里的字体文件": "Font files in the vault",
+  "加载库中的字体文件（.ttf、.otf、.woff、.woff2），在字体栈中按名称使用。中文字体文件较大，建议使用 woff2 或子集，并会占用同步空间。iPhone 和 iPad 只能用这种方式使用系统以外的字体。":
+    "Loads font files from the vault (.ttf, .otf, .woff, .woff2) for use by name in font stacks. Chinese fonts are large: woff2 or a subset is recommended, and they take up sync space. On iPhone and iPad this is the only way to use fonts the system does not provide.",
+  "添加…": "Add…",
+  "移除": "Remove",
+  "选择字体文件": "Choose a font file",
+  "库中没有字体文件（.ttf、.otf、.woff、.woff2）": "The vault has no font files (.ttf, .otf, .woff, .woff2)",
+  "复制为 CSS 片段": "Copy as CSS snippet",
+  "将字迹设置写成 CSS 变量，可用于主题片段或 publish.css。不含库里的字体文件和按文字系统指定的字体。":
+    "Writes the Hands settings as CSS variables, for a theme snippet or publish.css. Vault font files and fonts per script are not included.",
+  "复制": "Copy",
+  "已复制": "Copied",
+  "字重": "Weight",
+  "字号对齐": "Size adjustment",
+  "font-size-adjust，用于让不同字体看起来一样大，如 0.5、ic-height 0.9。":
+    "font-size-adjust, to make different fonts look the same size, such as 0.5 or ic-height 0.9.",
+  "字距": "Letter spacing",
+  "OpenType 特性": "OpenType features",
+  "font-feature-settings，如日文标点挤压用 \"palt\"。": "font-feature-settings, such as \"palt\" for proportional Japanese punctuation.",
+  "可变字体轴": "Variable font axes",
+  "按文字系统指定字体": "Fonts per script",
+  "这些字体合成一个字体，放在字体栈最前面，只用于对应的字符。可以填库里字体文件的名称。":
+    "These fonts are combined into one, placed first in the stack and used only for their characters. Names of vault font files can be used.",
+  "拉丁字母": "Latin",
+  "希腊字母与西里尔字母": "Greek and Cyrillic",
+  "汉字": "Han",
+  "假名": "Kana",
+  "谚文": "Hangul",
+  "中日韩标点": "CJK punctuation",
 };

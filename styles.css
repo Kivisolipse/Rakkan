@@ -647,3 +647,77 @@ body.rk-print-window.rk-print-preview > .print {
 .rk-authors-row input.rk-color2.rk-unset {
   opacity: 0.35;
 }
+
+/* Hands settings: the font stacks, the preview, the finer settings of a role. */
+.rk-hands-stack {
+  width: min(360px, 40vw);
+}
+.rk-hands-tag {
+  width: 7em;
+}
+.rk-hands-has-more {
+  color: var(--interactive-accent);
+}
+.rk-hands-preview-setting {
+  flex-wrap: wrap;
+}
+.rk-hands-preview {
+  flex-basis: 100%;
+  display: grid;
+  grid-template-columns: max-content repeat(3, minmax(0, 1fr));
+  gap: 6px 16px;
+  align-items: baseline;
+  margin-top: 8px;
+}
+.rk-hands-preview-row {
+  display: contents;
+}
+.rk-hands-preview-head,
+.rk-hands-preview-label {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+.rk-hands-sample {
+  font-size: 1.15em;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.rk-hands-used {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+.rk-hands-missing {
+  color: var(--text-faint);
+}
+.rk-hands-warn {
+  flex-basis: 100%;
+  margin-top: 8px;
+  color: var(--text-warning);
+  font-size: var(--font-ui-small);
+}
+.rk-hands-warn-icon {
+  display: inline-flex;
+  vertical-align: middle;
+  width: 14px;
+  margin-right: 0.4em;
+}
+.rk-hands-warn-advice {
+  padding-left: calc(14px + 0.4em);
+  color: var(--text-muted);
+}
+.rk-hands-warn-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.rk-hands-modal-note {
+  margin-bottom: 8px;
+}
+.rk-hands-pick-item {
+  font-family: var(--rk-pick-font), var(--font-interface);
+}
+.rk-hands-preview-head,
+.rk-hands-preview-label,
+.rk-hands-used,
+.rk-hands-warn {
+  font-family: var(--font-interface);
+}
