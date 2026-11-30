@@ -151,12 +151,14 @@ body.rk-mode-writing .rk-style-rainbow {
  *   For themes and snippets:
  *                         --rk-<prop>-<role>-default
  * <prop> is font, weight, size-adjust, tracking, features or variations;
- * <role> is human, ai or quote. --rk-{user,lang}-script-<role> holds the family
- * the plugin puts together from per-script fonts, with a trailing comma, and
- * goes before the stack; so does --rk-f, whose characters a font lacks fall
- * through to the AI stack.
+ * <role> is human, ai or quote. --rk-user-script-<role> holds the family the
+ * plugin puts together from the default group's per-script fonts, with a
+ * trailing comma, and goes before the default group's stack; so does --rk-f,
+ * whose characters a font lacks fall through to the AI stack. --rk-lang-font-<role>
+ * is a language's whole list, its per-script family included, and takes the
+ * place of the default group's family and stack.
  * Order: model, family, note language, user default, theme default, built-in.
- * The stacks hold plain font lists: a var() inside one set on the body would be
+ * The variables on the body hold plain font lists: a var() inside one would be
  * resolved there, and a note's language could no longer change it.
  */
 
@@ -193,7 +195,7 @@ body {
 
 /* AI text */
 body.rk-hands :where(.rk-ai) {
-  font-family: var(--rk-f,) var(--rk-lang-script-ai, var(--rk-user-script-ai,)) var(--rk-lang-font-ai, var(--rk-user-font-ai, var(--rk-font-ai-default, var(--rk-hands-ai-builtin))));
+  font-family: var(--rk-f,) var(--rk-lang-font-ai, var(--rk-user-script-ai,) var(--rk-user-font-ai, var(--rk-font-ai-default, var(--rk-hands-ai-builtin))));
   font-weight: var(--rk-lang-weight-ai, var(--rk-user-weight-ai, var(--rk-weight-ai-default)));
   font-size-adjust: var(--rk-lang-size-adjust-ai, var(--rk-user-size-adjust-ai, var(--rk-size-adjust-ai-default)));
   letter-spacing: var(--rk-lang-tracking-ai, var(--rk-user-tracking-ai, var(--rk-tracking-ai-default)));
@@ -203,7 +205,7 @@ body.rk-hands :where(.rk-ai) {
 
 /* Quotes */
 body.rk-hands :where(.rk-quote) {
-  font-family: var(--rk-lang-script-quote, var(--rk-user-script-quote,)) var(--rk-lang-font-quote, var(--rk-user-font-quote, var(--rk-font-quote-default, var(--rk-hands-quote-builtin))));
+  font-family: var(--rk-lang-font-quote, var(--rk-user-script-quote,) var(--rk-user-font-quote, var(--rk-font-quote-default, var(--rk-hands-quote-builtin))));
   font-weight: var(--rk-lang-weight-quote, var(--rk-user-weight-quote, var(--rk-weight-quote-default)));
   font-size-adjust: var(--rk-lang-size-adjust-quote, var(--rk-user-size-adjust-quote, var(--rk-size-adjust-quote-default)));
   letter-spacing: var(--rk-lang-tracking-quote, var(--rk-user-tracking-quote, var(--rk-tracking-quote-default)));
@@ -214,7 +216,7 @@ body.rk-hands :where(.rk-quote) {
 /* The human hand: the author's own words in AI text, and with .rk-hands-text all human-written text. */
 body.rk-hands :where(.rk-island),
 body.rk-hands.rk-hands-text :where(.markdown-source-view .cm-content, .markdown-rendered, .rk-lang) {
-  font-family: var(--rk-lang-script-human, var(--rk-user-script-human,)) var(--rk-lang-font-human, var(--rk-user-font-human, var(--rk-font-human-default, var(--rk-hands-human-builtin))));
+  font-family: var(--rk-lang-font-human, var(--rk-user-script-human,) var(--rk-user-font-human, var(--rk-font-human-default, var(--rk-hands-human-builtin))));
   font-weight: var(--rk-lang-weight-human, var(--rk-user-weight-human, var(--rk-weight-human-default)));
   font-size-adjust: var(--rk-lang-size-adjust-human, var(--rk-user-size-adjust-human, var(--rk-size-adjust-human-default)));
   letter-spacing: var(--rk-lang-tracking-human, var(--rk-user-tracking-human, var(--rk-tracking-human-default)));
@@ -237,15 +239,25 @@ body.rk-hands :where(span.rk-ai, span.rk-quote, span.rk-island) {
   line-height: 1;
 }
 
-/* Code stays monospaced. Same weight as the rules above: being later is what makes it win. */
-body.rk-hands :where(code, pre, kbd, .cm-inline-code, .HyperMD-codeblock) :where(.rk-ai, .rk-quote, .rk-island),
+/* Bold text, headings and table headers keep their weight. Same weight as the rules above: being later is what makes it win. */
+body.rk-hands :where(strong, b, h1, h2, h3, h4, h5, h6, th, .cm-strong, .cm-header, .callout-title) :where(.rk-ai, .rk-quote, .rk-island) {
+  font-weight: inherit;
+  font-variation-settings: inherit;
+}
+
+/* Code, the source of a formula and a table in source mode keep their own font, monospaced in Obsidian; so does code that is AI text or a quote itself. */
+body.rk-hands :where(code, pre, kbd, .cm-inline-code, .HyperMD-codeblock, .cm-math, .HyperMD-table-row) :where(.rk-ai, .rk-quote, .rk-island),
 body.rk-hands :where(code.rk, pre.rk) {
-  font-family: var(--font-monospace);
+  font-family: inherit;
   font-weight: inherit;
   font-size-adjust: inherit;
   letter-spacing: inherit;
   font-feature-settings: inherit;
   font-variation-settings: inherit;
+}
+
+body.rk-hands :where(code.rk, pre.rk) {
+  font-family: var(--font-monospace);
 }
 
 /* Coloured text takes only a little of its family's colour in review mode, and none in writing mode. Low weight on purpose: a link's own colour still wins. */

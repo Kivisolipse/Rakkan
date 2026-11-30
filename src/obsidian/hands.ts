@@ -2,16 +2,16 @@
 // note's language on the containers that show it (the editor's content element,
 // each section of a reading view). Removes all of it when unloaded.
 
-import { Component, MarkdownView, type App, type MarkdownPostProcessorContext } from "obsidian";
+import { Component, debounce, MarkdownView, normalizePath, type App, type MarkdownPostProcessorContext, type TAbstractFile } from "obsidian";
 import type { Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { allGroupKeys, DEFAULT_HANDS, frontmatterLang, frontmatterValue, handsBodyVars, handsCss, handsLangVars, normalizeLang, type HandsSettings } from "../cm6/hands";
+import { allGroupKeys, DEFAULT_HANDS, frontmatterLang, frontmatterOf, frontmatterValue, handsBodyVars, handsCss, handsLangVars, normalizeLang, type HandsSettings } from "../cm6/hands";
 import { HandsFonts } from "./fonts";
 import { appDocuments } from "./windows";
 
-/** How much of a note is read for its frontmatter while typing. */
-const HEAD = 4096;
 const LANG_KEYS = allGroupKeys("lang");
+/** How many sections a note may collect before those no longer rendered are forgotten. */
+const PRUNE_EVERY = 256;
 
 export class HandsView extends Component {
   private h: HandsSettings = DEFAULT_HANDS;
@@ -20,6 +20,13 @@ export class HandsView extends Component {
   /** The language of each editor document seen; rebuilt when the settings change. */
   private docLang = new WeakMap<Text, string | null>();
   private attrs = new Map<string, Record<string, string> | null>();
+  /**
+   * The rendered sections of each note, to give them a new language when its
+   * frontmatter changes: a reading view redraws only the sections whose text
+   * changed, and takes those out of view out of the document.
+   */
+  private sections = new Map<string, Set<WeakRef<HTMLElement>>>();
+  private syncFontsSoon = debounce(() => this.syncFonts(), 500, true);
 
   constructor(private app: App) {
     super();
@@ -34,6 +41,22 @@ export class HandsView extends Component {
       void this.fonts.sync(this.h, win.doc);
     }));
     this.registerEvent(this.app.workspace.on("window-close", (win) => this.fonts.drop(win.doc)));
+    this.registerEvent(this.app.metadataCache.on("changed", (file, _data, cache) => this.relang(file.path, cache.frontmatter)));
+    // A font file may arrive, change or go after the settings name it (Obsidian Sync, another app).
+    const fontFile = (path: string) => this.h.enabled && this.h.vaultFonts.some((f) => normalizePath(f.path) === path);
+    const onFile = (file: TAbstractFile, old?: string) => {
+      if (fontFile(file.path) || (old && fontFile(old))) this.syncFontsSoon();
+    };
+    this.registerEvent(this.app.vault.on("create", (file) => onFile(file)));
+    this.registerEvent(this.app.vault.on("modify", (file) => onFile(file)));
+    this.registerEvent(this.app.vault.on("delete", (file) => onFile(file)));
+    this.registerEvent(this.app.vault.on("rename", (file, old) => {
+      onFile(file, old);
+      const refs = this.sections.get(old);
+      if (!refs) return;
+      this.sections.delete(old);
+      this.sections.set(file.path, refs);
+    }));
   }
 
   override onunload() {
@@ -43,6 +66,8 @@ export class HandsView extends Component {
       doc.querySelectorAll<HTMLElement>(".rk-lang").forEach((el) => this.clearLang(el));
     }
     this.bodyKeys = [];
+    this.sections.clear();
+    this.syncFontsSoon.cancel();
     this.fonts.clear();
   }
 
@@ -57,14 +82,23 @@ export class HandsView extends Component {
     this.docLang = new WeakMap();
     this.attrs.clear();
     this.applyBody();
-    for (const doc of new Set([...appDocuments(this.app), ...this.fonts.documents()])) {
-      void this.fonts.sync(h, doc);
+    this.syncFonts();
+    for (const doc of this.documents()) {
       doc.querySelectorAll<HTMLElement>(".rk-lang:not(.cm-content)").forEach((el) => this.setLang(el, el.getAttribute("lang")));
     }
     // Editors ask for their attributes again on any update.
     this.app.workspace.iterateAllLeaves((leaf) => {
       if (leaf.view instanceof MarkdownView) (leaf.view.editor as unknown as { cm?: EditorView }).cm?.dispatch({});
     });
+  }
+
+  /** The app's windows and any other window that holds faces (the PDF export's, the settings window). */
+  private documents(): Document[] {
+    return [...new Set([...appDocuments(this.app), ...this.fonts.documents()])];
+  }
+
+  private syncFonts() {
+    for (const doc of this.documents()) void this.fonts.sync(this.h, doc);
   }
 
   private applyBody() {
@@ -105,7 +139,7 @@ export class HandsView extends Component {
     const doc = view.state.doc;
     let lang = this.docLang.get(doc);
     if (lang === undefined) {
-      lang = normalizeLang(frontmatterValue(doc.sliceString(0, Math.min(doc.length, HEAD)), this.h.langKey));
+      lang = normalizeLang(frontmatterValue(frontmatterOf(doc.iterLines()), this.h.langKey));
       this.docLang.set(doc, lang);
     }
     return this.attrsFor(lang);
@@ -116,6 +150,23 @@ export class HandsView extends Component {
     if (!this.h.enabled) return;
     const fm: unknown = ctx.frontmatter ?? this.app.metadataCache.getCache(ctx.sourcePath)?.frontmatter;
     this.setLang(el, frontmatterLang(fm, this.h.langKey));
+    let refs = this.sections.get(ctx.sourcePath);
+    if (!refs) this.sections.set(ctx.sourcePath, (refs = new Set()));
+    refs.add(new WeakRef(el));
+    if (refs.size % PRUNE_EVERY === 0) for (const r of refs) if (!r.deref()) refs.delete(r);
+  }
+
+  /** The frontmatter of the note at `path` changed: give its rendered sections the language it now gives. */
+  private relang(path: string, fm: unknown) {
+    const refs = this.sections.get(path);
+    if (!refs || !this.h.enabled) return;
+    const lang = frontmatterLang(fm, this.h.langKey);
+    for (const r of refs) {
+      const el = r.deref();
+      if (!el) refs.delete(r);
+      else if (el.getAttribute("lang") !== lang) this.setLang(el, lang);
+    }
+    if (!refs.size) this.sections.delete(path);
   }
 
   /** Set or clear the language on any element: a section, the PDF export's page. */

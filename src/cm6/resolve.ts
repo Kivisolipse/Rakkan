@@ -15,7 +15,7 @@ import {
 } from "../core";
 import { t } from "../i18n";
 import { DEFAULT_COLORS, familyStyle } from "./colors";
-import { aiFontRef, type HandsSettings } from "./hands";
+import { aiFontClass, aiFontRef, type HandsSettings } from "./hands";
 
 /** How AI and quoted text is shown. The text itself is coloured; nothing is highlighted. */
 export const STYLES = ["color", "gradient", "rainbow", "underline", "none"] as const;
@@ -132,7 +132,11 @@ export function resolve(attr: Attr, doc: Doc, s: StyleSettings): Resolved | null
   if (own?.color) out.style = colorStyle(own.color, own.color2);
   else if (!DEFAULT_COLORS[famId]) out.style = familyStyle(famId);
   const font = aiFontRef(s.hands, id, attr.key, fam?.id);
-  if (font) out.style = `${out.style ? out.style + " " : ""}--rk-f: ${font};`;
+  if (font) {
+    out.style = `${out.style ? out.style + " " : ""}--rk-f: ${font};`;
+    // A page without the plugin keeps classes, not styles: handsCss gives this class the same font.
+    out.cls += ` ${aiFontClass(s.hands, id, attr.key, fam?.id)}`;
+  }
   if (id) out.id = id;
   if (fam) out.family = fam.id;
   return out;

@@ -600,6 +600,13 @@ async function exportHtml(app: App, file: TFile, text: string, o: PdfOptions, de
     const hands = deps.hands?.page() ?? { cls: "", css: "" };
     deps.hands?.noteLang(holder, file.path);
     const lang = hands.cls ? holder.getAttribute("lang") : null;
+    // The language group's variables as the app chose them, not as the page's rules would match the tag.
+    const langVars: string[] = [];
+    for (let i = 0; lang && i < holder.style.length; i++) {
+      const k = holder.style.item(i);
+      if (k.startsWith("--rk-lang-")) langVars.push(`${k}: ${holder.style.getPropertyValue(k)}`);
+    }
+    const langStyle = langVars.join("; ").replace(/&/g, "&amp;").replace(/"/g, "&quot;");
     const title = file.basename.replace(/[<&]/g, "");
     const page = [
       "<!doctype html>",
@@ -617,7 +624,7 @@ async function exportHtml(app: App, file: TFile, text: string, o: PdfOptions, de
       "/* Fixed backgrounds do not print: a rainbow runs across its own phrase. */",
       ".rk-style-rainbow { background-attachment: scroll !important; background-size: 100% 100% !important; background-position: 0 0 !important; }",
       "</style></head>",
-      `<body class="theme-light${hands.cls ? " " + hands.cls : ""}"><div class="markdown-rendered${lang ? ` rk-lang" lang="${lang}` : ""}">${holder.innerHTML}</div></body></html>`,
+      `<body class="theme-light${hands.cls ? " " + hands.cls : ""}"><div class="markdown-rendered${lang ? ` rk-lang" lang="${lang}` : ""}"${langStyle ? ` style="${langStyle}"` : ""}>${holder.innerHTML}</div></body></html>`,
     ].join("\n");
     const dir = file.parent && file.parent.path !== "/" ? file.parent.path + "/" : "";
     let path = normalizePath(`${dir}${file.basename}.html`);

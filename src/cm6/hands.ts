@@ -222,6 +222,21 @@ export function frontmatterValue(text: string, key: string): string | null {
   return null;
 }
 
+/**
+ * The frontmatter at the start of a document given line by line, through its
+ * closing line, however long it is; "" when the document has none. Reads no
+ * further than that.
+ */
+export function frontmatterOf(lines: Iterable<string>): string {
+  const out: string[] = [];
+  for (const line of lines) {
+    if (!out.length && line.trim() !== "---") return "";
+    out.push(line);
+    if (out.length > 1 && (line.trim() === "---" || line.trim() === "...")) break;
+  }
+  return out.join("\n");
+}
+
 /** The language a frontmatter object (from the metadata cache) gives. */
 export function frontmatterLang(fm: unknown, key: string): string | null {
   if (!fm || typeof fm !== "object") return null;
@@ -248,21 +263,32 @@ export const scriptFamily = (role: Role, group: string) => `Rakkan ${ROLE_LABEL[
 
 const hasScripts = (r: HandsRole) => Object.values(r.perScript ?? {}).some((v) => !!v?.trim());
 
+/** What follows a language's per-script family when the language has no stack: the default group's stack, a theme's, the built-in one. */
+const langFallback = (role: Role) => `var(--rk-user-font-${role}, var(--rk-font-${role}-default, var(--rk-hands-${role}-builtin)))`;
+
 /**
  * The variables one group sets: `--rk-user-…` for the default group, `--rk-lang-…`
- * for a language. Values are plain font lists, never var(): one set on the body
- * would be resolved there, out of reach of a note's language. The per-script
- * family has a variable of its own, with a trailing comma, that styles.css puts
- * before the stack.
+ * for a language.
+ *
+ * The default group's are set on the body, so they hold plain font lists, never
+ * var(), which would be resolved there, out of reach of a note's language; its
+ * per-script family has a variable of its own, with a trailing comma, that
+ * styles.css puts before the stack. A language's are set on the note's
+ * container, where var() is resolved in the note's language: its font variable
+ * holds the whole list, per-script family first, so that the default group's
+ * per-script family never comes before a language's own fonts.
  */
 function groupVars(group: HandsGroup, tag: string, scope: "user" | "lang"): Record<string, string> {
   const out: Record<string, string> = {};
   for (const role of ROLES) {
     const r = group[role];
-    if (hasScripts(r)) out[`--rk-${scope}-script-${role}`] = `"${scriptFamily(role, tag)}",`;
+    const family = hasScripts(r) ? `"${scriptFamily(role, tag)}",` : "";
+    if (family && scope === "user") out[`--rk-user-script-${role}`] = family;
     for (const [field, word] of PROPS) {
       const value = (r[field] ?? "").trim();
-      if (value) out[`--rk-${scope}-${word}-${role}`] = value;
+      if (field === "stack" && scope === "lang") {
+        if (value || family) out[`--rk-lang-font-${role}`] = family ? `${family} ${value || langFallback(role)}` : value;
+      } else if (value) out[`--rk-${scope}-${word}-${role}`] = value;
     }
   }
   return out;
@@ -270,7 +296,7 @@ function groupVars(group: HandsGroup, tag: string, scope: "user" | "lang"): Reco
 
 /** Every variable a group can set, to clear the ones no longer set. */
 export function allGroupKeys(scope: "user" | "lang"): string[] {
-  return ROLES.flatMap((role) => [`--rk-${scope}-script-${role}`, ...PROPS.map(([, word]) => `--rk-${scope}-${word}-${role}`)]);
+  return ROLES.flatMap((role) => [...(scope === "user" ? [`--rk-user-script-${role}`] : []), ...PROPS.map(([, word]) => `--rk-${scope}-${word}-${role}`)]);
 }
 
 /** The variable that holds the AI font of a family, a model or a `@key`. */
@@ -300,13 +326,26 @@ export function handsLangVars(h: HandsSettings, lang: string | null): { lang: st
   return { lang, group, vars: group ? groupVars(h.groups[group], group, "lang") : {} };
 }
 
-/** The `--rk-f` of AI text: its model's font, its key's, or its family's, when one is set; with a trailing comma, as it goes before the AI stack. */
-export function aiFontRef(h: Pick<HandsSettings, "enabled" | "familyFont" | "modelFont"> | undefined, id?: string, key?: string, family?: string): string | undefined {
+type AiFonts = Pick<HandsSettings, "enabled" | "familyFont" | "modelFont">;
+
+/** The variable of the font AI text takes: its model's, its key's, or its family's, the first that is set. */
+function aiFontVar(h: AiFonts | undefined, id?: string, key?: string, family?: string): string | undefined {
   if (!h?.enabled) return undefined;
-  if (id && h.modelFont[id]?.trim()) return `var(${fontVar("model", id)}),`;
-  if (key && h.modelFont[`@${key}`]?.trim()) return `var(${fontVar("key", key)}),`;
-  if (family && h.familyFont[family]?.trim()) return `var(${fontVar("fam", family)}),`;
+  if (id && h.modelFont[id]?.trim()) return fontVar("model", id);
+  if (key && h.modelFont[`@${key}`]?.trim()) return fontVar("key", key);
+  if (family && h.familyFont[family]?.trim()) return fontVar("fam", family);
   return undefined;
+}
+
+/** The `--rk-f` of AI text, when it has a font of its own; with a trailing comma, as it goes before the AI stack. */
+export function aiFontRef(h: AiFonts | undefined, id?: string, key?: string, family?: string): string | undefined {
+  const v = aiFontVar(h, id, key, family);
+  return v && `var(${v}),`;
+}
+
+/** The class named after that font's variable, by which a page without the plugin gives the text its `--rk-f`. */
+export function aiFontClass(h: AiFonts | undefined, id?: string, key?: string, family?: string): string | undefined {
+  return aiFontVar(h, id, key, family)?.slice(2);
 }
 
 // ── Font faces ────────────────────────────────────────────────────────
@@ -410,39 +449,62 @@ export function faceSpecs(h: HandsSettings, url: (path: string) => string | null
  */
 export function handsCss(h: HandsSettings, opts: { langGroups?: boolean } = {}): string {
   if (!h.enabled) return "";
-  const plain = (g: HandsGroup): HandsGroup => ({ human: { ...g.human, perScript: {} }, ai: { ...g.ai, perScript: {} }, quote: { ...g.quote, perScript: {} } });
-  const decls = (vars: Record<string, string>) =>
-    Object.entries(vars)
-      .map(([k, v]) => `  ${k}: ${v};`)
-      .join("\n");
-  const body = handsBodyVars({ ...h, groups: { ...h.groups, default: plain(h.groups.default ?? emptyGroup()) } });
+  const body = handsBodyVars({ ...h, groups: { ...h.groups, default: plainGroup(h.groups.default ?? emptyGroup()) } });
   const out = [`body {\n${decls(body)}\n}`];
   // Classes stand in for the variables the plugin sets on each piece of AI text.
+  // The family and model classes are for notes exported before the font classes.
   for (const [fam, stack] of Object.entries(h.familyFont)) if (stack.trim()) out.push(`.rk-fam-${fam} { --rk-f: var(${fontVar("fam", fam)}),; }`);
   for (const [id, stack] of Object.entries(h.modelFont)) if (stack.trim() && !id.startsWith("@")) out.push(`.rk-model-${slug(id)} { --rk-f: var(${fontVar("model", id)}),; }`);
-  if (opts.langGroups) {
-    for (const [tag, g] of Object.entries(h.groups)) {
-      if (tag === "default") continue;
-      const vars = groupVars(plain(g), tag, "lang");
-      if (Object.keys(vars).length) out.push(`.rk-lang:lang(${tag}) {\n${decls(vars)}\n}`);
-    }
-  }
+  for (const v of Object.keys(body)) if (v.startsWith("--rk-font-")) out.push(`.${v.slice(2)} { --rk-f: var(${v}),; }`);
+  if (opts.langGroups) out.push(...langRules(h));
   return out.join("\n");
+}
+
+const plainGroup = (g: HandsGroup): HandsGroup => ({ human: { ...g.human, perScript: {} }, ai: { ...g.ai, perScript: {} }, quote: { ...g.quote, perScript: {} } });
+
+const decls = (vars: Record<string, string>) =>
+  Object.entries(vars)
+    .map(([k, v]) => `  ${k}: ${v};`)
+    .join("\n");
+
+/** The regions matchGroup gives a Chinese script's group when the tag names no script. */
+const ZH_REGIONS: Record<string, string[]> = { "zh-Hant": ["TW", "HK", "MO"], "zh-Hans": ["CN", "SG", "MY"] };
+
+/**
+ * A rule per language group that picks the group as matchGroup does: a tag and
+ * the longer tags it begins (`|=`), the longest last so that it wins, Chinese
+ * regions with their script's group. Each rule sets every variable, so that a
+ * shorter tag's group never shows through the fields a longer one leaves empty.
+ */
+function langRules(h: HandsSettings): string[] {
+  const keys = allGroupKeys("lang");
+  const tags = Object.keys(h.groups)
+    .filter((t) => t !== "default")
+    .sort((a, b) => a.split("-").length - b.split("-").length);
+  return tags.map((tag) => {
+    const also = (ZH_REGIONS[tag] ?? []).map((r) => `zh-${r}`).filter((t) => !(t in h.groups));
+    const sel = [tag, ...also].map((t) => `.rk-lang[lang|="${t}" i]`).join(", ");
+    const vars = groupVars(plainGroup(h.groups[tag]), tag, "lang");
+    return `${sel} {\n${decls(Object.fromEntries(keys.map((k) => [k, vars[k] ?? "initial"])))}\n}`;
+  });
 }
 
 /**
  * The plugin's stylesheet for a site with no plugin to put .rk-hands on the
  * body (Obsidian Publish): the Hands rules apply to every page, the body text
  * rules only when `bodyText` is on, and a language comes from the page's own
- * `lang` instead of the .rk-lang the plugin sets.
+ * `lang` instead of the .rk-lang the plugin sets. The body selectors keep the
+ * weight they have in the app, with classes no page has.
  */
 export function ungateHands(css: string, bodyText: boolean): string {
   return css
-    .split("body.rk-hands.rk-hands-text")
-    .join(bodyText ? "body" : "body.rk-hands-text-off")
-    .replace(/body\.rk-hands(?![\w-])/g, "body")
+    .replace(/body\.rk-hands(\.rk-hands-text)?(?![\w-])/g, (all, text?: string) =>
+      !text ? "body:not(.rk-no-hands)" : bodyText ? "body:not(.rk-no-hands):not(.rk-no-hands-text)" : all,
+    )
     .split(".rk-lang:lang(")
-    .join(":lang(");
+    .join(":lang(")
+    .split(".rk-lang[lang")
+    .join("[lang");
 }
 
 /** `key = font` lines, as the family and model font settings are written. */

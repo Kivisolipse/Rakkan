@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { Text } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import {
   aiFontRef,
@@ -7,6 +8,7 @@ import {
   faceSpecs,
   fontVar,
   frontmatterLang,
+  frontmatterOf,
   frontmatterValue,
   handsBodyVars,
   handsCss,
@@ -22,6 +24,8 @@ import {
   scriptFamily,
   stackFamilies,
   ungateHands,
+  type HandsGroup,
+  type HandsRole,
   type HandsSettings,
 } from "../src/cm6/hands";
 import { resolve, type StyleSettings } from "../src/cm6/resolve";
@@ -174,6 +178,19 @@ describe("hands languages", () => {
     expect(frontmatterValue("---\nlanguage: ja\n---", "language")).toBe("ja");
   });
 
+  it("reads a document's frontmatter through its closing line, however long, and no further", () => {
+    const doc = Text.of(["---", `notes: "${"x".repeat(5000)}"`, "lang: ja", "---", "lang: ko", "body"]);
+    expect(frontmatterValue(frontmatterOf(doc.iterLines()), "lang")).toBe("ja");
+    expect(frontmatterOf(doc.iterLines()).split("\n")).toHaveLength(4);
+    expect(frontmatterOf(Text.of(["---", "lang: en", "..."]).iterLines())).toBe("---\nlang: en\n...");
+    function* noFrontmatter() {
+      yield "Text";
+      throw new Error("read past the first line");
+    }
+    expect(frontmatterOf(noFrontmatter())).toBe("");
+    expect(frontmatterOf(Text.of([""]).iterLines())).toBe("");
+  });
+
   it("reads the language from the metadata cache's frontmatter", () => {
     expect(frontmatterLang({ lang: "ja_jp" }, "lang")).toBe("ja-JP");
     expect(frontmatterLang({ lang: ["ko"] }, "lang")).toBe("ko");
@@ -222,7 +239,32 @@ describe("hands stylesheet", () => {
   it("puts a family's or a model's font before the AI stack, so a font without CJK falls through to it", () => {
     const css = readFileSync("styles.css", "utf8");
     const rule = css.slice(css.indexOf("body.rk-hands :where(.rk-ai) {"));
-    expect(rule.slice(0, rule.indexOf(";"))).toContain("font-family: var(--rk-f,) var(--rk-lang-script-ai,");
+    expect(rule.slice(0, rule.indexOf(";"))).toContain("font-family: var(--rk-f,) var(--rk-lang-font-ai,");
+  });
+
+  it("puts a language's fonts in place of the default group's per-script family and stack", () => {
+    const css = readFileSync("styles.css", "utf8");
+    const def = emptyGroup();
+    def.human = { stack: "", perScript: { han: "SimSun" } };
+    const ja = emptyGroup();
+    ja.human = { stack: "Georgia" };
+    ja.ai = { stack: "", perScript: { kana: "Klee One" } };
+    const h = on({ groups: { default: def, ja } });
+    expect(handsBodyVars(h)["--rk-user-script-human"]).toBe(`"${scriptFamily("human", "default")}",`);
+    const vars = handsLangVars(h, "ja")?.vars ?? {};
+    // A stack of its own: nothing of the default group comes before it.
+    expect(vars["--rk-lang-font-human"]).toBe("Georgia");
+    expect(Object.keys(vars).some((k) => k.includes("script"))).toBe(false);
+    // Per-script fonts only: what follows them is what the stylesheet falls back on without a language.
+    const ai = vars["--rk-lang-font-ai"] ?? "";
+    const family = `"${scriptFamily("ai", "ja")}", `;
+    expect(ai.startsWith(family)).toBe(true);
+    for (const role of ["human", "ai", "quote"] as const) {
+      const rule = css.slice(css.indexOf(`--rk-lang-font-${role}, `));
+      const decl = rule.slice(0, rule.indexOf(";"));
+      expect(decl).toMatch(new RegExp(`^--rk-lang-font-${role}, var\\(--rk-user-script-${role},\\) `));
+      if (role === "ai") expect(decl).toBe(`--rk-lang-font-ai, var(--rk-user-script-ai,) ${ai.slice(family.length)})`);
+    }
   });
 
   it("writes stacks, family and model classes, and language groups, without per-script families", () => {
@@ -233,9 +275,50 @@ describe("hands stylesheet", () => {
     expect(css).not.toContain("Rakkan Human");
     expect(css).toContain(`.rk-fam-claude { --rk-f: var(${fontVar("fam", "claude")}),; }`);
     expect(css).toContain(`.rk-model-gpt-5 { --rk-f: var(${fontVar("model", "gpt-5")}),; }`);
-    expect(css).not.toContain(".rk-model-k");
-    expect(css).toContain(`.rk-lang:lang(ja) {\n  --rk-lang-font-human: ${PRESET_STACKS.ja.human};`);
-    expect(handsCss(on({ groups: { default: emptyGroup(), ja: presetGroup("ja") } }))).not.toContain(":lang(ja)");
+    expect(css).toContain(`.rk-font-key-k { --rk-f: var(${fontVar("key", "k")}),; }`);
+    expect(css).toContain(`.rk-lang[lang|="ja" i] {\n  --rk-lang-font-human: ${PRESET_STACKS.ja.human};`);
+    expect(handsCss(on({ groups: { default: emptyGroup(), ja: presetGroup("ja") } }))).not.toContain('lang|="ja"');
+  });
+
+  it("gives a page without the plugin each AI text's font by a class, as the plugin does by style", () => {
+    const hands = { familyFont: { claude: "Georgia", gpt: "Inter" }, modelFont: { "claude-opus-4-1": "Palatino", "@k": "Arial", "@g": "Verdana" } };
+    const css = handsCss(on(hands));
+    const rules = [...css.matchAll(/^\.([\w-]+) \{ --rk-f: (.*); \}$/gm)].map(([, cls, value]) => ({ cls, value }));
+    const authors = {
+      k: { key: "k", kind: "ai", name: "K", id: "claude-sonnet-4" },
+      g: { key: "g", kind: "ai", name: "G", id: "gpt-5" },
+    } as const;
+    const base: StyleSettings = { familyColors: true, aiStyle: "color", quoteStyle: "color", forceStyle: "", familyStyle: {}, modelStyle: {}, authors, extraPrefixes: [] };
+    const doc = { blocks: [], definitions: {} };
+    for (const familyColors of [true, false]) {
+      for (const key of ["claude-sonnet-4", "claude-opus-4-1", "k", "g", "gpt-5"]) {
+        const res = resolve({ kind: "ai", explicit: true, key }, doc, { ...base, familyColors, hands: { enabled: true, ...hands } });
+        const want = /--rk-f: (.*?);/.exec(res?.style ?? "")?.[1];
+        expect(want, key).toBeDefined();
+        // Same weight for every class: the last rule that applies wins.
+        const classes = new Set(res?.cls.split(" "));
+        expect(rules.filter((r) => classes.has(r.cls)).at(-1)?.value, `${key}, family colours ${familyColors}`).toBe(want);
+      }
+    }
+  });
+
+  it("picks each tag's group in the stylesheet as matchGroup does", () => {
+    const g = (stack: string, more: Partial<HandsRole> = {}): HandsGroup => ({ human: { stack, ...more }, ai: { stack: "" }, quote: { stack: "" } });
+    // Longer tags first: the stylesheet must not depend on the order the groups were added in.
+    const h = on({ groups: { default: emptyGroup(), "ja-JP": g("JAJP"), "zh-Hant": g("HANT"), zh: g("ZH"), "zh-Hans": g("HANS"), ja: g("JA", { weight: "500" }), "zh-HK": g("ZHHK"), ko: emptyGroup() } });
+    const css = handsCss(h, { langGroups: true });
+    const rules = [...css.matchAll(/^(\.rk-lang\[[^{]+) \{\n([\s\S]*?)\n\}/gm)].map(([, sel, body]) => ({
+      tags: [...sel.matchAll(/\[lang\|="([^"]+)" i\]/g)].map((m) => m[1].toLowerCase()),
+      vars: Object.fromEntries([...body.matchAll(/(--[\w-]+): (.*);/g)].map((m) => [m[1], m[2]])),
+    }));
+    // `[lang|=x i]`: the tag itself or a longer one that begins with it, in any case.
+    const matches = (tag: string, lang: string) => lang.toLowerCase() === tag || lang.toLowerCase().startsWith(tag + "-");
+    const langs = ["zh", "zh-Hant", "zh-Hant-TW", "zh-TW", "zh-HK", "zh-MO", "zh-CN", "zh-SG", "zh-Hans-CN", "ja", "ja-JP", "JA-jp", "ja-Latn", "ko-KR", "fr"];
+    for (const lang of langs) {
+      const last = rules.filter((r) => r.tags.some((t) => matches(t, lang))).at(-1);
+      const got = Object.fromEntries(Object.entries(last?.vars ?? {}).filter(([, v]) => v !== "initial"));
+      expect(got, lang).toEqual(handsLangVars(h, normalizeLang(lang))?.vars ?? {});
+    }
   });
 
   it("lifts the body class gate for a site that runs no plugin", () => {
@@ -245,21 +328,85 @@ describe("hands stylesheet", () => {
       "body.rk-hands:where(.rk-mode-writing) :where(.rk-ai) { c: 1; }",
       ":where(.rk-lang:lang(ja)) { d: 1; }",
       ".rk-hands-preview { e: 1; }",
+      '.rk-lang[lang|="ja" i] { f: 1; }',
     ].join("\n");
     const on = ungateHands(css, true);
-    expect(on).toContain("body :where(.rk-ai) { a: 1; }");
-    expect(on).toContain("body :where(.markdown-rendered) { b: 1; }");
-    expect(on).toContain("body:where(.rk-mode-writing)");
+    expect(on).toContain("body:not(.rk-no-hands) :where(.rk-ai) { a: 1; }");
+    expect(on).toContain("body:not(.rk-no-hands):not(.rk-no-hands-text) :where(.markdown-rendered) { b: 1; }");
+    expect(on).toContain("body:not(.rk-no-hands):where(.rk-mode-writing)");
     expect(on).toContain(":where(:lang(ja)) { d: 1; }");
     expect(on).toContain(".rk-hands-preview { e: 1; }");
+    expect(on).toContain('\n[lang|="ja" i] { f: 1; }');
     const off = ungateHands(css, false);
-    expect(off).toContain("body.rk-hands-text-off :where(.markdown-rendered)");
-    expect(off).toContain("body :where(.rk-ai) { a: 1; }");
+    // Left gated on the plugin's body classes, which no site has.
+    expect(off).toContain("body.rk-hands.rk-hands-text :where(.markdown-rendered) { b: 1; }");
+    expect(off).toContain("body:not(.rk-no-hands) :where(.rk-ai) { a: 1; }");
     // The plugin's own stylesheet: nothing gated on .rk-hands is left.
     expect(ungateHands(readFileSync("styles.css", "utf8"), true)).not.toMatch(/body\.rk-hands(?![\w-])/);
+  });
+
+  it("keeps the weight of every gated selector on a site, above a theme's class rules", () => {
+    const css = readFileSync("styles.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const selectors = [...css.matchAll(/([^{}]+)\{[^{}]*\}/g)].flatMap((m) => splitTop(m[1])).filter((s) => s.includes("body.rk-hands"));
+    expect(selectors.length).toBeGreaterThan(5);
+    for (const sel of selectors) for (const bodyText of [true, false]) expect(specificity(ungateHands(sel, bodyText)), sel).toEqual(specificity(sel));
+    // Body text against the reading view's own font rule (`.markdown-preview-view`).
+    const text = selectors.find((s) => s.includes(".rk-hands-text") && s.includes(".markdown-rendered"));
+    expect(compare(specificity(ungateHands(text ?? "", true)), specificity(".markdown-preview-view"))).toBeGreaterThan(0);
+  });
+
+  it("keeps bold text, headings, code, formulas and source-mode tables out of the role fonts", () => {
+    const css = readFileSync("styles.css", "utf8");
+    const rule = (start: string) => css.slice(css.indexOf(start), css.indexOf("{", css.indexOf(start)));
+    const bold = rule("body.rk-hands :where(strong");
+    for (const s of ["strong", "h1", "h6", "th", ".cm-strong", ".cm-header"]) expect(bold).toContain(s);
+    const code = rule("body.rk-hands :where(code, pre");
+    for (const s of ["code", ".cm-inline-code", ".HyperMD-codeblock", ".cm-math", ".HyperMD-table-row"]) expect(code).toContain(s);
   });
 
   it("reads key = font lines", () => {
     expect(parseFontLines("claude = Georgia, serif\n\n bad\n=x\ngpt=Inter")).toEqual({ claude: "Georgia, serif", gpt: "Inter" });
   });
 });
+
+/** A selector list split at its top-level commas. */
+function splitTop(list: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] === "(") depth++;
+    else if (list[i] === ")") depth--;
+    else if (list[i] === "," && !depth) {
+      out.push(list.slice(from, i).trim());
+      from = i + 1;
+    }
+  }
+  out.push(list.slice(from).trim());
+  return out.filter(Boolean);
+}
+
+type Spec = [number, number, number];
+const compare = (a: Spec, b: Spec) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+
+/** Specificity as [ids, classes, types]: :where() counts nothing, :not() and :is() their weightiest argument. */
+function specificity(sel: string): Spec {
+  const out: Spec = [0, 0, 0];
+  let s = sel;
+  for (let m = /:(where|not|is)\(/.exec(s); m; m = /:(where|not|is)\(/.exec(s)) {
+    let i = m.index + m[0].length;
+    for (let depth = 1; depth; i++) depth += s[i] === "(" ? 1 : s[i] === ")" ? -1 : 0;
+    if (m[1] !== "where") {
+      const best = splitTop(s.slice(m.index + m[0].length, i - 1)).map(specificity).sort(compare).at(-1) ?? [0, 0, 0];
+      best.forEach((n, k) => (out[k] += n));
+    }
+    s = `${s.slice(0, m.index)} ${s.slice(i)}`;
+  }
+  s = s.replace(/\([^)]*\)/g, "");
+  out[1] += (s.match(/\[[^\]]*\]/g) ?? []).length;
+  s = s.replace(/\[[^\]]*\]/g, "");
+  out[0] += (s.match(/#[\w-]+/g) ?? []).length;
+  out[1] += (s.match(/\.[\w-]+|:(?!:)[\w-]+/g) ?? []).length;
+  out[2] += (s.match(/(?:^|[\s>+~])[a-z][\w-]*/gi) ?? []).length;
+  return out;
+}
