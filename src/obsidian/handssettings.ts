@@ -2,14 +2,16 @@
 // preview that shows which font each kind of author ends up in, font files in
 // the vault, AI fonts per family or model, and the settings as CSS.
 
-import { debounce, FuzzySuggestModal, Modal, Notice, setIcon, Setting, TFile, type App, type FuzzyMatch } from "obsidian";
+import { debounce, FuzzySuggestModal, getLanguage, Modal, Notice, Platform, setIcon, Setting, TFile, type App, type FuzzyMatch } from "obsidian";
 import {
   allGroupKeys,
+  appNoteLang,
   emptyGroup,
   handsCss,
   handsLangVars,
   MAX_TINT,
   normalizeLang,
+  notePreset,
   parseFontLines,
   PRESET_STACKS,
   PRESETS,
@@ -25,6 +27,9 @@ import {
   type ScriptId,
 } from "../cm6/hands";
 import { t } from "../i18n";
+import { addVaultFont, vaultFontInfo } from "./fontimport";
+import { downloadLabel, OPEN_FONTS, useFont } from "./openfonts";
+import { cssFamily, familyList, Ink, isGeneric } from "./ink";
 import { row, showValue, type Group, type Row } from "./settingrow";
 
 export interface HandsHost {
@@ -38,12 +43,15 @@ export interface HandsHost {
   saveLight(): Promise<void>;
   /** Rebuild the settings rows. */
   refresh(): void;
+  /** AI text and quotes are underlined already. */
+  underlined(): boolean;
   /** Load the font faces into another window's document (the settings window). */
   prepare(doc: Document): Promise<void>;
+  /** Ask for font files on the device, put them in the vault and load them; returns the families added. */
+  importFonts(doc: Document): Promise<string[]>;
 }
 
 const FONT_EXTENSIONS = ["ttf", "otf", "woff", "woff2"];
-const WENKAI_URL = "https://github.com/lxgw/LxgwWenKai-Screen";
 const LANG_KEYS = allGroupKeys("lang");
 
 /** Preview lines: public-domain text in each script. */
@@ -86,66 +94,6 @@ const SCRIPT_PLACEHOLDER: Record<ScriptId, string> = {
   cjkPunct: "KaiTi",
 };
 
-const GENERIC = new Set(["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "-apple-system", "blinkmacsystemfont", "math", "emoji", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded"]);
-const isGeneric = (name: string) => GENERIC.has(name.toLowerCase());
-
-/** A family name as CSS writes it. */
-const cssFamily = (name: string) => (isGeneric(name) ? name : `"${name.replace(/["\\]/g, "\\$&")}"`);
-
-/** The families of a computed font-family, generic ones included. */
-function familyList(css: string): string[] {
-  return css
-    .split(",")
-    .map((s) => s.trim().replace(/^(["'])(.*)\1$/, "$2").trim())
-    .filter(Boolean);
-}
-
-/** Draws text and sums up the pixels, to tell fonts apart without knowing their names. */
-class Ink {
-  private ctx: CanvasRenderingContext2D | null;
-  private cache = new Map<string, string>();
-
-  constructor(doc: Document) {
-    const canvas = doc.createElement("canvas");
-    canvas.width = 640;
-    canvas.height = 56;
-    this.ctx = canvas.getContext("2d", { willReadFrequently: true });
-  }
-
-  print(font: string, text: string): string {
-    const key = `${font}\n${text}`;
-    const had = this.cache.get(key);
-    if (had !== undefined) return had;
-    const ctx = this.ctx;
-    if (!ctx) return "";
-    ctx.clearRect(0, 0, 640, 56);
-    ctx.font = font;
-    ctx.fillStyle = "#000";
-    ctx.textBaseline = "middle";
-    ctx.fillText(text, 2, 28);
-    const data = ctx.getImageData(0, 0, 640, 56).data;
-    let h = 0;
-    for (let i = 3; i < data.length; i += 4) h = (Math.imul(h, 31) + data[i]) | 0;
-    const out = `${h}:${ctx.measureText(text).width.toFixed(2)}`;
-    this.cache.set(key, out);
-    return out;
-  }
-
-  /** The family that draws `text`, and the ones before it that are not installed (or lack the characters). */
-  used(families: string[], sample: string): { used: string; missing: string[] } {
-    // Spaces would tell apart fonts that lack every other character.
-    const text = sample.replace(/\s+/g, "");
-    const missing: string[] = [];
-    for (const f of families) {
-      if (isGeneric(f)) return { used: f, missing };
-      const shows = (fallback: string) => this.print(`32px ${cssFamily(f)}, ${fallback}`, text) !== this.print(`32px ${fallback}`, text);
-      if (shows("monospace") || shows("serif")) return { used: f, missing };
-      missing.push(f);
-    }
-    return { used: "", missing };
-  }
-}
-
 /** Give an element a note language's attribute and its group's variables, as notes get them. */
 function applyLang(el: HTMLElement, h: HandsSettings, lang: string) {
   const l = handsLangVars(h, lang);
@@ -172,9 +120,9 @@ export class HandsPanel {
     return this.host.hands().groups[this.current()];
   }
 
-  /** The stacks a group falls back on when its own are empty. */
+  /** The stacks a group falls back on when its own are empty: the default group, those of a note that names no language. */
   private builtin(tag: string): Record<Role, string> {
-    return PRESET_STACKS[(tag !== "default" && presetFor(tag)) || "zh-Hans"];
+    return PRESET_STACKS[notePreset(tag === "default" ? appNoteLang(getLanguage()) : tag)];
   }
 
   group(): Group {
@@ -195,7 +143,7 @@ export class HandsPanel {
           ),
         ),
         shown(
-          row(t("正文也用人写的字体"), t("关闭时，仅 AI 文字中的原创部分使用人写的字体。外观设置中指定了正文字体时，正文保持该字体。"), (r) =>
+          row(t("正文使用人写字体"), t("关闭时，仅 AI 文字中的原创部分使用人写字体。外观设置中指定了正文字体时，正文保持该字体。"), (r) =>
             r.addToggle((tg) =>
               tg.setValue(h.bodyText).onChange(async (v) => {
                 h.bodyText = v;
@@ -253,8 +201,11 @@ export class HandsPanel {
         shown(
           row(
             t("库里的字体文件"),
-            t("加载库中的字体文件（.ttf、.otf、.woff、.woff2），在字体栈中按名称使用。中文字体文件较大，建议使用 woff2 或子集，并会占用同步空间。iPhone 和 iPad 只能用这种方式使用系统以外的字体。"),
-            (r) => r.addButton((b) => b.setButtonText(t("添加…")).onClick(() => this.addVaultFont())),
+            t("从设备导入字体文件（.ttf、.otf、.woff、.woff2），或选用库中已有的文件。文件存入附件文件夹，随库同步，按字体自身的名称使用：内置字体栈列出的字体导入后即生效。iPhone 和 iPad 只能用这种方式使用系统以外的字体。"),
+            (r) => {
+              r.addButton((b) => b.setButtonText(t("从库中添加…")).onClick(() => this.addVaultFont()));
+              r.addButton((b) => b.setButtonText(t("导入…")).onClick(() => this.importFonts(r.settingEl.doc)));
+            },
           ),
         ),
         ...h.vaultFonts.map((f, i) => shown(this.vaultFontRow(f.family, f.path, i))),
@@ -347,7 +298,7 @@ export class HandsPanel {
 
   private roleRow(role: Role): Row {
     const desc = {
-      human: t("人写的文字：AI 文字中的原创部分，以及打开上方选项后的正文。字体栈以逗号分隔，按顺序回退；留空使用内置字体。"),
+      human: t("人写的文字：AI 文字中的原创部分，以及打开上方选项后的正文。字体栈以逗号分隔，按顺序回退；不以 serif、sans-serif 等通用字体族结尾时，其后接笔记语言的内置字体；留空使用内置字体。"),
       ai: t("AI 写的文字。"),
       quote: t("引用他人的文字。"),
     }[role];
@@ -363,16 +314,12 @@ export class HandsPanel {
           });
         tx.inputEl.addClass("rk-hands-stack");
       });
-      // Asked of the window the settings are in: it needs a visible page and a click in it.
-      const win = r.settingEl.win as LocalFontsWindow;
-      if (typeof win.queryLocalFonts === "function") {
-        r.addExtraButton((b) =>
-          b
-            .setIcon("type")
-            .setTooltip(t("从系统字体中选"))
-            .onClick(() => void this.pickSystemFont(win, g[role], tag, role)),
-        );
-      }
+      r.addExtraButton((b) =>
+        b
+          .setIcon("type")
+          .setTooltip(t("选择字体"))
+          .onClick(() => this.pickFont(r.settingEl, g[role], tag, role)),
+      );
       r.addExtraButton((b) => {
         b.setIcon("sliders-horizontal")
           .setTooltip(t("字重、字距、OpenType 特性与按文字系统指定的字体"))
@@ -387,22 +334,30 @@ export class HandsPanel {
     });
   }
 
-  private async pickSystemFont(win: LocalFontsWindow, r: HandsRole, tag: string, role: Role) {
-    let families: string[];
-    try {
-      const fonts = await win.queryLocalFonts!();
-      families = [...new Set(fonts.map((f) => f.family))].sort((a, b) => a.localeCompare(b));
-    } catch {
-      new Notice(t("无法读取系统字体"));
-      return;
-    }
-    new FontPickModal(this.host.app, families, async (family) => {
-      // Always quoted: an installed font may share a generic family's name (FangSong, fangsong).
-      const rest = r.stack.trim() || this.builtin(tag)[role];
-      r.stack = `"${family.replace(/["\\]/g, "\\$&")}", ${rest}`;
+  /** A font for a role, put first in its stack: a file imported now, a font imported into the vault, or an installed one. */
+  private pickFont(el: HTMLElement, r: HandsRole, tag: string, role: Role) {
+    const byName = (a: string, b: string) => a.localeCompare(b);
+    const vault = [...new Set(this.host.hands().vaultFonts.map((f) => f.family))].sort(byName);
+    const items: PickItem[] = [{ kind: "import" }, ...vault.map((family) => ({ kind: "vault" as const, family }))];
+    const use = async (family: string) => {
+      useFont(r, family);
       await this.host.saveLight();
       this.host.refresh();
-    }).open();
+    };
+    const modal = new FontPickModal(this.host.app, items, (item) => {
+      // The file picker opens from the choice itself, which a browser requires.
+      if (item.kind === "import")
+        void this.host.importFonts(el.doc).then(async (added) => {
+          if (added[0]) await use(added[0]);
+        });
+      else void use(item.family);
+    });
+    modal.open();
+    // The installed fonts join the list once known.
+    void systemFonts().then((system) => {
+      const more = [...new Set(system)].filter((f) => !vault.includes(f)).sort(byName);
+      if (more.length) modal.add(more.map((family) => ({ kind: "system" as const, family })));
+    });
   }
 
   private preview(r: Setting) {
@@ -442,9 +397,16 @@ export class HandsPanel {
           el.setText(used.startsWith("Rakkan ") ? t("按文字系统指定的字体") : used);
           const first = missing[0];
           if (first && !first.startsWith("Rakkan ")) el.createSpan({ cls: "rk-hands-missing", text: " · " + t("{name} 未安装", { name: first }) });
-          if (s.lang === "zh-Hans" && role === "human" && first?.startsWith("LXGW") && !used.startsWith("LXGW")) {
+          // Nothing of the language's list for the role is installed: where to get an open font of it.
+          const offer = !used || isGeneric(used) ? OPEN_FONTS[s.lang as PresetId]?.[role] : undefined;
+          if (offer) {
             el.createEl("br");
-            el.createEl("a", { text: t("下载霞鹜文楷"), href: WENKAI_URL });
+            el.createEl("a", { text: downloadLabel(offer, t), href: offer.url });
+            const get = el.createSpan({ cls: "rk-hands-offer-import", text: " · " }).createEl("a", { text: t("导入…"), href: "#" });
+            get.addEventListener("click", (e) => {
+              e.preventDefault();
+              this.importFonts(doc);
+            });
           }
         }
         if (fonts.human.print === fonts.ai.print) same.push(t("{lang}：人写与 AI 显示为同一字体", { lang: s.label }));
@@ -459,7 +421,10 @@ export class HandsPanel {
         if (i === 0) setIcon(icon, "alert-triangle");
         line.createSpan({ text });
       }
-      warn.createDiv({ cls: "rk-hands-warn-advice", text: t("可换用其他字体，或为 AI 文字改用下划线样式、调高家族色比例。") });
+      warn.createDiv({
+        cls: "rk-hands-warn-advice",
+        text: this.host.underlined() ? t("可换用其他字体，或添加库里的字体文件。") : t("可换用其他字体，或为 AI 文字改用下划线样式、调高家族色比例。"),
+      });
     };
     this.updatePreview = () => {
       const my = ++run;
@@ -504,6 +469,12 @@ export class HandsPanel {
     };
   }
 
+  private importFonts(doc: Document) {
+    void this.host.importFonts(doc).then((added) => {
+      if (added.length) this.host.refresh();
+    });
+  }
+
   private addVaultFont() {
     const files = this.host.app.vault.getFiles().filter((f) => FONT_EXTENSIONS.includes(f.extension.toLowerCase()));
     if (!files.length) {
@@ -512,14 +483,27 @@ export class HandsPanel {
     }
     new VaultFontModal(this.host.app, files, async (file) => {
       const h = this.host.hands();
-      if (!h.vaultFonts.some((f) => f.path === file.path)) h.vaultFonts.push({ family: file.basename, path: file.path });
+      if (!h.vaultFonts.some((f) => f.path === file.path)) addVaultFont(h, file.path, await vaultFontInfo(this.host.app, file));
       await this.host.saveLight();
       this.host.refresh();
     }).open();
   }
 }
 
-type LocalFontsWindow = Window & { queryLocalFonts?: () => Promise<Array<{ family: string }>> };
+/**
+ * The installed fonts, as Obsidian's own appearance settings list them on a
+ * computer; none on a phone or where the list cannot be had. (The browser's
+ * queryLocalFonts gives no answer in Obsidian 1.15, granted and visible.)
+ */
+async function systemFonts(): Promise<string[]> {
+  const load = Platform.isDesktopApp ? (window as Window & { require?: (id: string) => unknown }).require : undefined;
+  try {
+    const fonts = await (load?.("get-fonts") as { getFonts?: () => Promise<unknown> } | undefined)?.getFonts?.();
+    return Array.isArray(fonts) ? fonts.filter((f): f is string => typeof f === "string" && f.trim() !== "") : [];
+  } catch {
+    return [];
+  }
+}
 
 /** The finer settings of one role: weight, spacing, OpenType, and fonts per script. */
 class RoleModal extends Modal {
@@ -582,32 +566,46 @@ class RoleModal extends Modal {
 }
 
 /** Pick one of the installed fonts, each shown in itself. */
-class FontPickModal extends FuzzySuggestModal<string> {
+type PickItem = { kind: "import" } | { kind: "vault" | "system"; family: string };
+
+/** Choose a font: import a file, or take one of the vault or of the system, each shown in itself. */
+class FontPickModal extends FuzzySuggestModal<PickItem> {
   constructor(
     app: App,
-    private families: string[],
-    private chosen: (family: string) => Promise<void>,
+    private items: PickItem[],
+    private chosen: (item: PickItem) => void,
   ) {
     super(app);
-    this.setPlaceholder(t("搜索系统字体"));
+    this.setPlaceholder(t("搜索字体"));
+    // Every installed font, not the first hundred.
+    this.limit = 2000;
   }
 
-  getItems(): string[] {
-    return this.families;
+  getItems(): PickItem[] {
+    return this.items;
   }
 
-  getItemText(item: string): string {
-    return item;
+  /** More to choose from, shown at once. */
+  add(items: PickItem[]) {
+    this.items.push(...items);
+    this.inputEl.dispatchEvent(new Event("input"));
   }
 
-  override renderSuggestion(match: FuzzyMatch<string>, el: HTMLElement) {
+  getItemText(item: PickItem): string {
+    return item.kind === "import" ? t("导入字体文件…") : item.family;
+  }
+
+  override renderSuggestion(match: FuzzyMatch<PickItem>, el: HTMLElement) {
     super.renderSuggestion(match, el);
+    const item = match.item;
+    if (item.kind === "import") return;
     el.addClass("rk-hands-pick-item");
-    el.setCssProps({ "--rk-pick-font": cssFamily(match.item) });
+    el.setCssProps({ "--rk-pick-font": cssFamily(item.family) });
+    if (item.kind === "vault") el.createSpan({ cls: "rk-hands-pick-vault", text: t("库中") });
   }
 
-  onChooseItem(item: string) {
-    void this.chosen(item);
+  onChooseItem(item: PickItem) {
+    this.chosen(item);
   }
 }
 

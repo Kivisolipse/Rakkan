@@ -29,10 +29,12 @@ export interface HandsRole {
 
 export type HandsGroup = Record<Role, HandsRole>;
 
-/** A font file in the vault, loaded under `family`. */
+/** A font file in the vault, loaded under `family`; the weight and style the file gives, so that a family's files load as its faces. */
 export interface VaultFont {
   family: string;
   path: string;
+  weight?: string;
+  style?: string;
 }
 
 export interface HandsSettings {
@@ -105,7 +107,14 @@ export function loadHands(saved: unknown): HandsSettings {
     familyFont: record(s.familyFont),
     modelFont: record(s.modelFont),
     vaultFonts: Array.isArray(s.vaultFonts)
-      ? s.vaultFonts.filter((f): f is VaultFont => !!f && typeof f.family === "string" && typeof f.path === "string" && !!f.family.trim() && !!f.path.trim())
+      ? s.vaultFonts
+          .filter((f): f is VaultFont => !!f && typeof f.family === "string" && typeof f.path === "string" && !!f.family.trim() && !!f.path.trim())
+          .map((f) => ({
+            family: f.family,
+            path: f.path,
+            ...(typeof f.weight === "string" && f.weight ? { weight: f.weight } : {}),
+            ...(f.style === "italic" ? { style: f.style } : {}),
+          }))
       : [],
   };
 }
@@ -115,7 +124,7 @@ export function loadHands(saved: unknown): HandsSettings {
 export const PRESETS = ["zh-Hans", "zh-Hant", "ja", "ko", "en", "mixed"] as const;
 export type PresetId = (typeof PRESETS)[number];
 
-const KAI = `"LXGW WenKai Screen", "LXGW WenKai", "霞鹜文楷", "LXGW WenKai GB", KaiTi, "Kaiti SC", STKaiti, serif`;
+const KAI = `"LXGW WenKai Screen", "LXGW WenKai", "霞鹜文楷", "LXGW WenKai GB", "LXGW WenKai Lite", KaiTi, "Kaiti SC", STKaiti, serif`;
 const HEI = `system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif`;
 const SONG = `"Source Han Serif SC", "Noto Serif SC", "Noto Serif CJK SC", "Songti SC", STSong, SimSun, serif`;
 
@@ -123,12 +132,12 @@ const SONG = `"Source Han Serif SC", "Noto Serif SC", "Noto Serif CJK SC", "Song
 export const PRESET_STACKS: Record<PresetId, Record<Role, string>> = {
   "zh-Hans": { human: KAI, ai: HEI, quote: SONG },
   "zh-Hant": {
-    human: `"LXGW WenKai TC", "TW-Kai", BiauKai, "標楷體", DFKai-SB, "Kaiti TC", serif`,
+    human: `"LXGW WenKai TC", "LXGW WenKai Lite", "TW-Kai", BiauKai, "標楷體", DFKai-SB, "Kaiti TC", serif`,
     ai: `system-ui, -apple-system, "Segoe UI", "PingFang TC", "Microsoft JhengHei UI", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif`,
     quote: `"Source Han Serif TC", "Noto Serif TC", "Noto Serif CJK TC", "Songti TC", PMingLiU, MingLiU, serif`,
   },
   ja: {
-    human: `"Klee One", Klee, "UD Digi Kyokasho N-R", "UD デジタル 教科書体 N-R", "LXGW WenKai Screen", "LXGW WenKai", "LXGW WenKai GB", serif`,
+    human: `"Klee One", Klee, "UD Digi Kyokasho N-R", "UD デジタル 教科書体 N-R", "LXGW WenKai Screen", "LXGW WenKai", "LXGW WenKai GB", "LXGW WenKai Lite", serif`,
     ai: `"Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", "Noto Sans CJK JP", sans-serif`,
     quote: `"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", "Noto Serif CJK JP", serif`,
   },
@@ -161,6 +170,23 @@ export function presetFor(tag: string): PresetId | null {
   if (tag === "zh" || /^zh-(CN|SG|MY)$/.test(tag)) return "zh-Hans";
   if (/^zh-(TW|HK|MO)$/.test(tag)) return "zh-Hant";
   return null;
+}
+
+/**
+ * The language a note that names none is taken to be in: the app's, as
+ * Obsidian reports it (`en`, `zh`, `zh-TW`, `ja`). Null for simplified Chinese,
+ * whose fonts such a note has without a language; English for any language
+ * without fonts of its own.
+ */
+export function appNoteLang(app: string): string | null {
+  const tag = normalizeLang(app) ?? "en";
+  const preset = presetFor(tag);
+  return preset === "zh-Hans" ? null : (preset ?? "en");
+}
+
+/** The built-in stacks of a note in `lang`: the English ones for a language without its own, the simplified Chinese ones for none (null). */
+export function notePreset(lang: string | null): PresetId {
+  return lang === null ? "zh-Hans" : (presetFor(lang) ?? "en");
 }
 
 // ── Languages ─────────────────────────────────────────────────────────
@@ -264,7 +290,13 @@ export const scriptFamily = (role: Role, group: string) => `Rakkan ${ROLE_LABEL[
 const hasScripts = (r: HandsRole) => Object.values(r.perScript ?? {}).some((v) => !!v?.trim());
 
 /** What follows a language's per-script family when the language has no stack: the default group's stack, a theme's, the built-in one. */
-const langFallback = (role: Role) => `var(--rk-user-font-${role}, var(--rk-font-${role}-default, var(--rk-hands-${role}-builtin)))`;
+const langFallback = (role: Role) => `var(--rk-user-lead-${role},) var(--rk-user-font-${role}, ${builtinFallback(role)})`;
+
+/** What follows a stack that ends in no generic family: a theme's stack, else the built-in one of the note's language. */
+const builtinFallback = (role: Role) => `var(--rk-font-${role}-default, var(--rk-hands-${role}-builtin))`;
+
+/** Whether a stack ends in a generic family; one that does not goes before the built-in fonts of the note's language. */
+const closed = (stack: string) => GENERIC.test(stack.split(",").pop()?.trim() ?? "");
 
 /**
  * The variables one group sets: `--rk-user-…` for the default group, `--rk-lang-…`
@@ -273,10 +305,13 @@ const langFallback = (role: Role) => `var(--rk-user-font-${role}, var(--rk-font-
  * The default group's are set on the body, so they hold plain font lists, never
  * var(), which would be resolved there, out of reach of a note's language; its
  * per-script family has a variable of its own, with a trailing comma, that
- * styles.css puts before the stack. A language's are set on the note's
+ * styles.css puts before the stack. A stack that ends in no generic family is
+ * set as `--rk-user-lead-…`, with a trailing comma too, which styles.css puts
+ * before the note language's built-in fonts. A language's are set on the note's
  * container, where var() is resolved in the note's language: its font variable
  * holds the whole list, per-script family first, so that the default group's
- * per-script family never comes before a language's own fonts.
+ * per-script family never comes before a language's own fonts; a stack of its
+ * own that ends in no generic family is followed by the language's built-in fonts.
  */
 function groupVars(group: HandsGroup, tag: string, scope: "user" | "lang"): Record<string, string> {
   const out: Record<string, string> = {};
@@ -287,8 +322,10 @@ function groupVars(group: HandsGroup, tag: string, scope: "user" | "lang"): Reco
     for (const [field, word] of PROPS) {
       const value = (r[field] ?? "").trim();
       if (field === "stack" && scope === "lang") {
-        if (value || family) out[`--rk-lang-font-${role}`] = family ? `${family} ${value || langFallback(role)}` : value;
-      } else if (value) out[`--rk-${scope}-${word}-${role}`] = value;
+        const list = !value ? langFallback(role) : closed(value) ? value : `${value}, ${builtinFallback(role)}`;
+        if (value || family) out[`--rk-lang-font-${role}`] = family ? `${family} ${list}` : list;
+      } else if (field === "stack" && value && !closed(value)) out[`--rk-user-lead-${role}`] = `${value},`;
+      else if (value) out[`--rk-${scope}-${word}-${role}`] = value;
     }
   }
   return out;
@@ -296,7 +333,7 @@ function groupVars(group: HandsGroup, tag: string, scope: "user" | "lang"): Reco
 
 /** Every variable a group can set, to clear the ones no longer set. */
 export function allGroupKeys(scope: "user" | "lang"): string[] {
-  return ROLES.flatMap((role) => [...(scope === "user" ? [`--rk-user-script-${role}`] : []), ...PROPS.map(([, word]) => `--rk-${scope}-${word}-${role}`)]);
+  return ROLES.flatMap((role) => [...(scope === "user" ? [`--rk-user-script-${role}`, `--rk-user-lead-${role}`] : []), ...PROPS.map(([, word]) => `--rk-${scope}-${word}-${role}`)]);
 }
 
 /** The variable that holds the AI font of a family, a model or a `@key`. */
@@ -366,6 +403,7 @@ export interface FaceSpec {
   source: string;
   unicodeRange?: string;
   weight?: string;
+  style?: string;
 }
 
 // Not fangsong: Windows has a font named FangSong, which is what a stack usually means by it.
@@ -417,8 +455,9 @@ export function faceSpecs(h: HandsSettings, url: (path: string) => string | null
   for (const f of h.vaultFonts) {
     const u = url(f.path);
     if (!u) continue;
-    vault.set(f.family.trim(), u);
-    out.push({ family: f.family.trim(), source: `url(${quote(u)})` });
+    // Per-script fonts take a family's upright face.
+    if (!f.style || !vault.has(f.family.trim())) vault.set(f.family.trim(), u);
+    out.push({ family: f.family.trim(), source: `url(${quote(u)})`, ...(f.weight ? { weight: f.weight } : {}), ...(f.style ? { style: f.style } : {}) });
   }
   for (const [tag, group] of Object.entries(h.groups)) {
     for (const role of ROLES) {

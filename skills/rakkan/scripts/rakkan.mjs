@@ -2353,8 +2353,8 @@ var en = {
   "\u5B57\u8FF9": "Hands",
   "\u6309\u4F5C\u8005\u79CD\u7C7B\u6362\u5B57\u4F53": "Typeface by kind of author",
   "\u4EBA\u5199\u7684\u6587\u5B57\u7528\u6977\u4F53\uFF0CAI \u7528\u9ED1\u4F53\uFF0C\u5F15\u6587\u7528\u5B8B\u4F53\uFF1B\u65E5\u6587\u3001\u97E9\u6587\u3001\u82F1\u6587\u5404\u6709\u5BF9\u5E94\u7684\u5B57\u4F53\u3002\u53EA\u6539\u53D8\u663E\u793A\uFF0C\u4E0D\u6539\u52A8\u7B14\u8BB0\u3002": "Human text in a kaiti, AI text in a sans, quotes in a book serif, with counterparts for Japanese, Korean and English. Changes the display only; notes are not modified.",
-  "\u6B63\u6587\u4E5F\u7528\u4EBA\u5199\u7684\u5B57\u4F53": "Human font for body text",
-  "\u5173\u95ED\u65F6\uFF0C\u4EC5 AI \u6587\u5B57\u4E2D\u7684\u539F\u521B\u90E8\u5206\u4F7F\u7528\u4EBA\u5199\u7684\u5B57\u4F53\u3002\u5916\u89C2\u8BBE\u7F6E\u4E2D\u6307\u5B9A\u4E86\u6B63\u6587\u5B57\u4F53\u65F6\uFF0C\u6B63\u6587\u4FDD\u6301\u8BE5\u5B57\u4F53\u3002": "When off, only the human-written parts of AI text use the human font. A text font set in Appearance takes precedence for body text.",
+  "\u6B63\u6587\u4F7F\u7528\u4EBA\u5199\u5B57\u4F53": "Human font for body text",
+  "\u5173\u95ED\u65F6\uFF0C\u4EC5 AI \u6587\u5B57\u4E2D\u7684\u539F\u521B\u90E8\u5206\u4F7F\u7528\u4EBA\u5199\u5B57\u4F53\u3002\u5916\u89C2\u8BBE\u7F6E\u4E2D\u6307\u5B9A\u4E86\u6B63\u6587\u5B57\u4F53\u65F6\uFF0C\u6B63\u6587\u4FDD\u6301\u8BE5\u5B57\u4F53\u3002": "When off, only the human-written parts of AI text use the human font. A text font set in Appearance takes precedence for body text.",
   "\u5BB6\u65CF\u8272\u6BD4\u4F8B": "Family colour share",
   "\u5BA1\u9605\u6A21\u5F0F\u4E0B\uFF0CAI \u6587\u5B57\u548C\u5F15\u6587\u6DF7\u5165\u5BB6\u65CF\u989C\u8272\u7684\u6BD4\u4F8B\uFF08\u767E\u5206\u6BD4\uFF09\u3002\u5199\u4F5C\u6A21\u5F0F\u4E0D\u7740\u8272\u3002": "Percentage of the family colour mixed into AI text and quotes in review mode. Writing mode shows no colour.",
   "\u8BED\u8A00\u5B57\u6BB5": "Language property",
@@ -2375,24 +2375,34 @@ var en = {
   "\u4E2D\u82F1\u6DF7\u6392": "Chinese and English",
   "\u4EBA\u5199": "Human",
   "\u5F15\u6587": "Quote",
-  "\u4EBA\u5199\u7684\u6587\u5B57\uFF1AAI \u6587\u5B57\u4E2D\u7684\u539F\u521B\u90E8\u5206\uFF0C\u4EE5\u53CA\u6253\u5F00\u4E0A\u65B9\u9009\u9879\u540E\u7684\u6B63\u6587\u3002\u5B57\u4F53\u6808\u4EE5\u9017\u53F7\u5206\u9694\uFF0C\u6309\u987A\u5E8F\u56DE\u9000\uFF1B\u7559\u7A7A\u4F7F\u7528\u5185\u7F6E\u5B57\u4F53\u3002": "Human-written text: the human parts of AI text, and body text when enabled above. A comma-separated font stack, tried in order; empty uses the built-in fonts.",
+  "\u4EBA\u5199\u7684\u6587\u5B57\uFF1AAI \u6587\u5B57\u4E2D\u7684\u539F\u521B\u90E8\u5206\uFF0C\u4EE5\u53CA\u6253\u5F00\u4E0A\u65B9\u9009\u9879\u540E\u7684\u6B63\u6587\u3002\u5B57\u4F53\u6808\u4EE5\u9017\u53F7\u5206\u9694\uFF0C\u6309\u987A\u5E8F\u56DE\u9000\uFF1B\u4E0D\u4EE5 serif\u3001sans-serif \u7B49\u901A\u7528\u5B57\u4F53\u65CF\u7ED3\u5C3E\u65F6\uFF0C\u5176\u540E\u63A5\u7B14\u8BB0\u8BED\u8A00\u7684\u5185\u7F6E\u5B57\u4F53\uFF1B\u7559\u7A7A\u4F7F\u7528\u5185\u7F6E\u5B57\u4F53\u3002": "Human-written text: the human parts of AI text, and body text when enabled above. A comma-separated font stack, tried in order; one that does not end in a generic family such as serif or sans-serif is followed by the built-in fonts of the note's language; empty uses the built-in fonts.",
   "AI \u5199\u7684\u6587\u5B57\u3002": "AI-written text.",
   "\u5F15\u7528\u4ED6\u4EBA\u7684\u6587\u5B57\u3002": "Text quoted from others.",
-  "\u4ECE\u7CFB\u7EDF\u5B57\u4F53\u4E2D\u9009": "Choose from system fonts",
   "\u5B57\u91CD\u3001\u5B57\u8DDD\u3001OpenType \u7279\u6027\u4E0E\u6309\u6587\u5B57\u7CFB\u7EDF\u6307\u5B9A\u7684\u5B57\u4F53": "Weight, spacing, OpenType features and fonts per script",
-  "\u65E0\u6CD5\u8BFB\u53D6\u7CFB\u7EDF\u5B57\u4F53": "System fonts could not be read",
-  "\u641C\u7D22\u7CFB\u7EDF\u5B57\u4F53": "Search system fonts",
   "\u6309\u6587\u5B57\u7CFB\u7EDF\u6307\u5B9A\u7684\u5B57\u4F53": "Fonts per script",
   "{name} \u672A\u5B89\u88C5": "{name} not installed",
-  "\u4E0B\u8F7D\u971E\u9E5C\u6587\u6977": "Download LXGW WenKai",
   "{lang}\uFF1A\u4EBA\u5199\u4E0E AI \u663E\u793A\u4E3A\u540C\u4E00\u5B57\u4F53": "{lang}: human and AI text show in the same font",
   "{lang}\uFF1A\u4EBA\u5199\u4E0E\u5F15\u6587\u663E\u793A\u4E3A\u540C\u4E00\u5B57\u4F53": "{lang}: human text and quotes show in the same font",
+  "\u53EF\u6362\u7528\u5176\u4ED6\u5B57\u4F53\uFF0C\u6216\u6DFB\u52A0\u5E93\u91CC\u7684\u5B57\u4F53\u6587\u4EF6\u3002": "Choose other fonts, or add font files in the vault.",
   "\u53EF\u6362\u7528\u5176\u4ED6\u5B57\u4F53\uFF0C\u6216\u4E3A AI \u6587\u5B57\u6539\u7528\u4E0B\u5212\u7EBF\u6837\u5F0F\u3001\u8C03\u9AD8\u5BB6\u65CF\u8272\u6BD4\u4F8B\u3002": "Choose another font, or use the underline style for AI text or a higher family colour share.",
   "\u6309\u5BB6\u65CF\u6216\u6A21\u578B\u6307\u5B9A AI \u5B57\u4F53": "AI font by family or model",
   "\u6BCF\u884C\u4E00\u9879\uFF1A\u5BB6\u65CF\u3001\u6A21\u578B ID \u6216 @key = \u5B57\u4F53\u6808\u3002\u6A21\u578B\u4F18\u5148\u4E8E\u5BB6\u65CF\uFF1B\u5B57\u4F53\u4E2D\u6CA1\u6709\u7684\u5B57\u7B26\u4F7F\u7528 AI \u5B57\u4F53\u6808\u3002": "One per line: family, model ID or @key = font stack. A model takes precedence over its family; characters the fonts lack use the AI stack.",
   "\u5E93\u91CC\u7684\u5B57\u4F53\u6587\u4EF6": "Font files in the vault",
-  "\u52A0\u8F7D\u5E93\u4E2D\u7684\u5B57\u4F53\u6587\u4EF6\uFF08.ttf\u3001.otf\u3001.woff\u3001.woff2\uFF09\uFF0C\u5728\u5B57\u4F53\u6808\u4E2D\u6309\u540D\u79F0\u4F7F\u7528\u3002\u4E2D\u6587\u5B57\u4F53\u6587\u4EF6\u8F83\u5927\uFF0C\u5EFA\u8BAE\u4F7F\u7528 woff2 \u6216\u5B50\u96C6\uFF0C\u5E76\u4F1A\u5360\u7528\u540C\u6B65\u7A7A\u95F4\u3002iPhone \u548C iPad \u53EA\u80FD\u7528\u8FD9\u79CD\u65B9\u5F0F\u4F7F\u7528\u7CFB\u7EDF\u4EE5\u5916\u7684\u5B57\u4F53\u3002": "Loads font files from the vault (.ttf, .otf, .woff, .woff2) for use by name in font stacks. Chinese fonts are large: woff2 or a subset is recommended, and they take up sync space. On iPhone and iPad this is the only way to use fonts the system does not provide.",
-  "\u6DFB\u52A0\u2026": "Add\u2026",
+  "\u4ECE\u8BBE\u5907\u5BFC\u5165\u5B57\u4F53\u6587\u4EF6\uFF08.ttf\u3001.otf\u3001.woff\u3001.woff2\uFF09\uFF0C\u6216\u9009\u7528\u5E93\u4E2D\u5DF2\u6709\u7684\u6587\u4EF6\u3002\u6587\u4EF6\u5B58\u5165\u9644\u4EF6\u6587\u4EF6\u5939\uFF0C\u968F\u5E93\u540C\u6B65\uFF0C\u6309\u5B57\u4F53\u81EA\u8EAB\u7684\u540D\u79F0\u4F7F\u7528\uFF1A\u5185\u7F6E\u5B57\u4F53\u6808\u5217\u51FA\u7684\u5B57\u4F53\u5BFC\u5165\u540E\u5373\u751F\u6548\u3002iPhone \u548C iPad \u53EA\u80FD\u7528\u8FD9\u79CD\u65B9\u5F0F\u4F7F\u7528\u7CFB\u7EDF\u4EE5\u5916\u7684\u5B57\u4F53\u3002": "Import font files from the device (.ttf, .otf, .woff, .woff2), or use files already in the vault. The files go in the attachment folder, sync with the vault, and are used by the font's own name: a font the built-in stacks list takes effect once imported. On iPhone and iPad this is the only way to use fonts the system does not provide.",
+  "\u4ECE\u5E93\u4E2D\u6DFB\u52A0\u2026": "Add from vault\u2026",
+  "\u5BFC\u5165\u2026": "Import\u2026",
+  "\u5BFC\u5165\u5B57\u4F53\u6587\u4EF6\u2026": "Import font files\u2026",
+  "\u971E\u9E5C\u6587\u6977": "LXGW WenKai",
+  "\u971E\u9E5C\u6587\u6977 TC": "LXGW WenKai TC",
+  "\u4E0B\u8F7D {name}\uFF08{size}\uFF09": "Download {name} ({size})",
+  "\u4E0B\u8F7D{name}\uFF08{size}\uFF09": "Download {name} ({size})",
+  "\u5DF2\u5BFC\u5165\uFF1A{names}\u3002\u53EF\u5728\u4EBA\u5199\u3001AI\u3001\u5F15\u6587\u7684\u300C\u9009\u62E9\u5B57\u4F53\u300D\u4E2D\u9009\u7528\u3002": "Imported: {names}. Choose it for your words, AI text or quotes with Choose font.",
+  "\u9009\u62E9\u5B57\u4F53": "Choose font",
+  "\u641C\u7D22\u5B57\u4F53": "Search fonts",
+  "\u5E93\u4E2D": "In vault",
+  "\u4E0D\u662F\u5B57\u4F53\u6587\u4EF6\uFF1A{name}": "Not a font file: {name}",
+  "\u65E0\u6CD5\u5BFC\u5165\uFF1A{name}": "Could not import: {name}",
+  "\u5DF2\u5BFC\u5165\uFF1A{names}": "Imported: {names}",
   "\u79FB\u9664": "Remove",
   "\u9009\u62E9\u5B57\u4F53\u6587\u4EF6": "Choose a font file",
   "\u5E93\u4E2D\u6CA1\u6709\u5B57\u4F53\u6587\u4EF6\uFF08.ttf\u3001.otf\u3001.woff\u3001.woff2\uFF09": "The vault has no font files (.ttf, .otf, .woff, .woff2)",
@@ -2414,7 +2424,26 @@ var en = {
   "\u6C49\u5B57": "Han",
   "\u5047\u540D": "Kana",
   "\u8C1A\u6587": "Hangul",
-  "\u4E2D\u65E5\u97E9\u6807\u70B9": "CJK punctuation"
+  "\u4E2D\u65E5\u97E9\u6807\u70B9": "CJK punctuation",
+  "\u6B22\u8FCE\u4F7F\u7528 Rakkan": "Welcome to Rakkan",
+  "\u65B0\u529F\u80FD\uFF1A\u5B57\u8FF9": "New: Hands",
+  "Rakkan \u9ED8\u8BA4\u4F7F\u7528\u5B57\u8FF9\uFF1A\u4EBA\u5199\u3001AI \u4E0E\u5F15\u6587\u5404\u7528\u4E00\u79CD\u5B57\u4F53\uFF0CAI \u4E0E\u5F15\u6587\u52A0\u4E0B\u5212\u7EBF\u3002": "Rakkan uses Hands by default: your words, AI text and quotes each in a typeface of their own, AI text and quotes underlined.",
+  "\u4EBA\u5199\u3001AI \u4E0E\u5F15\u6587\u5404\u7528\u4E00\u79CD\u5B57\u4F53\uFF0CAI \u4E0E\u5F15\u6587\u52A0\u4E0B\u5212\u7EBF\u3002\u53EA\u6539\u53D8\u663E\u793A\uFF0C\u4E0D\u6539\u52A8\u6587\u4EF6\u3002": "Your words, AI text and quotes each in a typeface of their own, AI text and quotes underlined. Only the display changes; no file is modified.",
+  "\u73B0\u5728": "Current",
+  "\u5B57\u8FF9\uFF0B\u4E0B\u5212\u7EBF": "Hands with underlines",
+  "\u5B57\u8FF9\uFF0B\u4E0B\u5212\u7EBF\uFF08\u5F53\u524D\uFF09": "Hands with underlines (current)",
+  "\u53EF\u5728\u8BBE\u7F6E\u4E2D\u968F\u65F6\u66F4\u6539\u3002": "This can be changed at any time in the settings.",
+  "\u6539\u7528\u5F69\u8272\u5B57": "Use coloured text",
+  "\u4F7F\u7528\u5B57\u8FF9": "Use Hands",
+  "\u4FDD\u6301\u73B0\u72B6": "Keep current",
+  "\u66F4\u65B0\u540E\u4ECB\u7ECD\u65B0\u529F\u80FD": "What's new after updates",
+  "\u65B0\u7248\u672C\u5E26\u6765\u503C\u5F97\u4E00\u770B\u7684\u53D8\u5316\u65F6\uFF0C\u66F4\u65B0\u540E\u5F39\u51FA\u4E00\u6B21\u4ECB\u7ECD\u3002": "After an update with notable changes, show them once.",
+  "\u65B0\u529F\u80FD\u4ECB\u7ECD": "What's new",
+  "\u672C\u673A\u7F3A\u5C11\u6240\u9700\u5B57\u4F53\uFF1AAI \u4E0E\u5F15\u6587\u663E\u793A\u4E3A\u540C\u4E00\u5B57\u4F53\uFF0C\u4ECD\u4EE5\u4E0B\u5212\u7EBF\u533A\u5206\u3002": "A font is missing on this device: AI text and quotes share a typeface. The underlines still tell them apart.",
+  "\u672C\u673A\u7F3A\u5C11\u6240\u9700\u5B57\u4F53\uFF1A\u4EBA\u5199\u4E0E AI \u663E\u793A\u4E3A\u540C\u4E00\u5B57\u4F53\uFF0C\u4ECD\u4EE5\u4E0B\u5212\u7EBF\u533A\u5206\u3002": "A font is missing on this device: your words and AI text share a typeface. The underlines still tell them apart.",
+  "\u672C\u673A\u7F3A\u5C11\u6240\u9700\u5B57\u4F53\uFF1A\u4EBA\u5199\u4E0E\u5F15\u6587\u663E\u793A\u4E3A\u540C\u4E00\u5B57\u4F53\uFF0C\u4ECD\u4EE5\u4E0B\u5212\u7EBF\u533A\u5206\u3002": "A font is missing on this device: your words and quotes share a typeface. The underlines still tell them apart.",
+  "\u672C\u673A\u7F3A\u5C11\u6240\u9700\u5B57\u4F53\uFF1A\u4EBA\u5199\u3001AI \u4E0E\u5F15\u6587\u663E\u793A\u4E3A\u540C\u4E00\u5B57\u4F53\uFF0C\u4ECD\u4EE5\u4E0B\u5212\u7EBF\u533A\u5206\u3002": "Fonts are missing on this device: your words, AI text and quotes share a typeface. The underlines still tell them apart.",
+  "\u672C\u673A\u672A\u5B89\u88C5\u4EBA\u5199\u5B57\u4F53\uFF1A\u6B63\u6587\u4FDD\u6301\u4E3B\u9898\u5B57\u4F53\uFF0C\u4ECD\u4EE5\u4E0B\u5212\u7EBF\u533A\u5206\u3002": "The font for your words is not installed on this device: body text keeps the theme's font, and the underlines still tell the authors apart."
 };
 
 // src/i18n.ts
@@ -2422,9 +2451,14 @@ var current = "zh";
 function setLanguage(pref, system = "en") {
   current = pref !== "auto" ? pref : system.toLowerCase().startsWith("zh") ? "zh" : "en";
 }
+function textIn(lang) {
+  return (zh, vars) => {
+    const text = lang === "en" ? en[zh] ?? zh : zh;
+    return vars ? text.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : text;
+  };
+}
 function t(zh, vars) {
-  const text = current === "en" ? en[zh] ?? zh : zh;
-  return vars ? text.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : text;
+  return textIn(current)(zh, vars);
 }
 
 // cli/rakkan.ts

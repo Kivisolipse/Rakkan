@@ -2,10 +2,10 @@
 // note's language on the containers that show it (the editor's content element,
 // each section of a reading view). Removes all of it when unloaded.
 
-import { Component, debounce, MarkdownView, normalizePath, type App, type MarkdownPostProcessorContext, type TAbstractFile } from "obsidian";
+import { Component, debounce, getLanguage, MarkdownView, normalizePath, type App, type MarkdownPostProcessorContext, type TAbstractFile } from "obsidian";
 import type { Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { allGroupKeys, DEFAULT_HANDS, frontmatterLang, frontmatterOf, frontmatterValue, handsBodyVars, handsCss, handsLangVars, normalizeLang, type HandsSettings } from "../cm6/hands";
+import { allGroupKeys, appNoteLang, DEFAULT_HANDS, frontmatterLang, frontmatterOf, frontmatterValue, handsBodyVars, handsCss, handsLangVars, normalizeLang, type HandsSettings } from "../cm6/hands";
 import { HandsFonts } from "./fonts";
 import { appDocuments } from "./windows";
 
@@ -26,11 +26,27 @@ export class HandsView extends Component {
    * changed, and takes those out of view out of the document.
    */
   private sections = new Map<string, Set<WeakRef<HTMLElement>>>();
-  private syncFontsSoon = debounce(() => this.syncFonts(), 500, true);
+  private syncFontsSoon = debounce(() => void this.syncFonts(), 500, true);
+  /** The language of a note that names none: the app's. */
+  readonly appLang = appNoteLang(getLanguage());
+  /** Windows that show Hands while it is off (the what's-new window). */
+  private previews = 0;
 
   constructor(private app: App) {
     super();
     this.fonts = new HandsFonts(app);
+  }
+
+  /** The settings the fonts and the body variables follow: Hands on while a window previews it. Notes follow the settings. */
+  private get shown(): HandsSettings {
+    return this.previews > 0 && !this.h.enabled ? { ...this.h, enabled: true } : this.h;
+  }
+
+  /** While a window shows Hands, load its fonts and variables though Hands is off; notes stay as they are. */
+  preview(on: boolean) {
+    this.previews = Math.max(0, this.previews + (on ? 1 : -1));
+    this.applyBody();
+    void this.syncFonts();
   }
 
   override onload() {
@@ -38,12 +54,12 @@ export class HandsView extends Component {
     this.registerEvent(this.app.workspace.on("css-change", () => this.applyBody()));
     this.registerEvent(this.app.workspace.on("window-open", (win) => {
       this.applyBody();
-      void this.fonts.sync(this.h, win.doc);
+      void this.fonts.sync(this.shown, win.doc);
     }));
     this.registerEvent(this.app.workspace.on("window-close", (win) => this.fonts.drop(win.doc)));
     this.registerEvent(this.app.metadataCache.on("changed", (file, _data, cache) => this.relang(file.path, cache.frontmatter)));
     // A font file may arrive, change or go after the settings name it (Obsidian Sync, another app).
-    const fontFile = (path: string) => this.h.enabled && this.h.vaultFonts.some((f) => normalizePath(f.path) === path);
+    const fontFile = (path: string) => this.shown.enabled && this.h.vaultFonts.some((f) => normalizePath(f.path) === path);
     const onFile = (file: TAbstractFile, old?: string) => {
       if (fontFile(file.path) || (old && fontFile(old))) this.syncFontsSoon();
     };
@@ -82,7 +98,7 @@ export class HandsView extends Component {
     this.docLang = new WeakMap();
     this.attrs.clear();
     this.applyBody();
-    this.syncFonts();
+    void this.syncFonts();
     for (const doc of this.documents()) {
       doc.querySelectorAll<HTMLElement>(".rk-lang:not(.cm-content)").forEach((el) => this.setLang(el, el.getAttribute("lang")));
     }
@@ -97,18 +113,18 @@ export class HandsView extends Component {
     return [...new Set([...appDocuments(this.app), ...this.fonts.documents()])];
   }
 
-  private syncFonts() {
-    for (const doc of this.documents()) void this.fonts.sync(this.h, doc);
+  /** Load the faces the settings call for into every window; resolves once they have loaded. */
+  async syncFonts(): Promise<void> {
+    const h = this.shown;
+    await Promise.all(this.documents().map((doc) => this.fonts.sync(h, doc)));
   }
 
   private applyBody() {
     const h = this.h;
-    const vars = handsBodyVars(h);
+    const vars = handsBodyVars(this.shown);
     const stale = this.bodyKeys.filter((k) => !(k in vars));
-    // A text font chosen in Appearance stays; `"??"` is Obsidian's placeholder for none.
-    const main = this.app.workspace.containerEl;
-    const override = main.win.getComputedStyle(main.doc.body).getPropertyValue("--font-text-override").trim().replace(/^["']|["']$/g, "");
-    const text = h.enabled && h.bodyText && (!override || override === "??");
+    // A text font chosen in Appearance stays.
+    const text = h.enabled && h.bodyText && !textFontSet(this.app);
     for (const doc of appDocuments(this.app)) {
       doc.body.toggleClass("rk-hands", h.enabled);
       doc.body.toggleClass("rk-hands-text", text);
@@ -118,7 +134,8 @@ export class HandsView extends Component {
   }
 
   /** What a container for a note in `lang` gets, as attributes. */
-  private attrsFor(lang: string | null): Record<string, string> | null {
+  private attrsFor(given: string | null): Record<string, string> | null {
+    const lang = given ?? this.appLang;
     const key = lang ?? "";
     if (this.attrs.has(key)) return this.attrs.get(key) ?? null;
     const l = handsLangVars(this.h, lang);
@@ -164,7 +181,7 @@ export class HandsView extends Component {
     for (const r of refs) {
       const el = r.deref();
       if (!el) refs.delete(r);
-      else if (el.getAttribute("lang") !== lang) this.setLang(el, lang);
+      else if (el.getAttribute("lang") !== (lang ?? this.appLang)) this.setLang(el, lang);
     }
     if (!refs.size) this.sections.delete(path);
   }
@@ -175,7 +192,7 @@ export class HandsView extends Component {
     if (!a) return this.clearLang(el);
     el.setAttr("lang", a.lang);
     el.addClass("rk-lang");
-    const vars = handsLangVars(this.h, lang)?.vars ?? {};
+    const vars = handsLangVars(this.h, a.lang)?.vars ?? {};
     el.setCssProps({ ...Object.fromEntries(LANG_KEYS.map((k) => [k, ""])), ...vars });
   }
 
@@ -205,4 +222,11 @@ export class HandsView extends Component {
     if (!this.h.enabled) return { cls: "", css: "" };
     return { cls: this.app.workspace.containerEl.doc.body.hasClass("rk-hands-text") ? "rk-hands rk-hands-text" : "rk-hands", css: handsCss(this.h, { langGroups: true }) };
   }
+}
+
+/** Whether a text font is chosen in Settings → Appearance; `"??"` is Obsidian's placeholder for none. */
+export function textFontSet(app: App): boolean {
+  const main = app.workspace.containerEl;
+  const font = main.win.getComputedStyle(main.doc.body).getPropertyValue("--font-text-override").trim().replace(/^["']|["']$/g, "");
+  return !!font && font !== "??";
 }

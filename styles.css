@@ -154,48 +154,57 @@ body.rk-mode-writing .rk-style-rainbow {
  * <role> is human, ai or quote. --rk-user-script-<role> holds the family the
  * plugin puts together from the default group's per-script fonts, with a
  * trailing comma, and goes before the default group's stack; so does --rk-f,
- * whose characters a font lacks fall through to the AI stack. --rk-lang-font-<role>
+ * whose characters a font lacks fall through to the AI stack. --rk-user-lead-<role>
+ * holds the default group's stack when it ends in no generic family, with a
+ * trailing comma, and goes before the theme's fonts or the built-in fonts of the
+ * note's language. --rk-lang-font-<role>
  * is a language's whole list, its per-script family included, and takes the
  * place of the default group's family and stack.
  * Order: model, family, note language, user default, theme default, built-in.
  * The variables on the body hold plain font lists: a var() inside one would be
  * resolved there, and a note's language could no longer change it.
+ * The built-in human lists end without a generic family, and the rules add one
+ * after the whole chain, a language's list included. Where none of the fonts is
+ * installed, the author's words in AI text fall back to a serif, apart from the
+ * AI's sans, and body text keeps the theme's font.
  */
 
+/* Notes that name no language, in an app set to simplified Chinese: the simplified Chinese fonts (in an app set to any other language, the plugin gives such notes the app's language). No Japanese ones, which would draw Chinese in Japanese forms and leave out the simplified characters (iOS has Hiragino Mincho, but no Chinese serif). */
 body {
-  --rk-hands-human-builtin: "LXGW WenKai Screen", "LXGW WenKai", "霞鹜文楷", "LXGW WenKai GB", KaiTi, "Kaiti SC", STKaiti, serif;
-  --rk-hands-ai-builtin: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans", "Microsoft YaHei UI", "Yu Gothic UI", "Noto Sans CJK SC", sans-serif;
-  --rk-hands-quote-builtin: "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "Hiragino Mincho ProN", "Yu Mincho", serif;
+  --rk-hands-human-builtin: "LXGW WenKai Screen", "LXGW WenKai", "霞鹜文楷", "LXGW WenKai GB", "LXGW WenKai Lite", KaiTi, "Kaiti SC", STKaiti;
+  --rk-hands-ai-builtin: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --rk-hands-quote-builtin: "Source Han Serif SC", "Noto Serif SC", "Noto Serif CJK SC", "Songti SC", STSong, SimSun, serif;
 }
 
 /* A note that names its language gets that language's built-in fonts; Taiwan, Hong Kong and Macau, the traditional ones. */
 :where(.rk-lang:lang(zh-Hant), .rk-lang:lang(zh-TW), .rk-lang:lang(zh-HK), .rk-lang:lang(zh-MO)) {
-  --rk-hands-human-builtin: "LXGW WenKai TC", "TW-Kai", BiauKai, "標楷體", DFKai-SB, "Kaiti TC", serif;
+  --rk-hands-human-builtin: "LXGW WenKai TC", "LXGW WenKai Lite", "TW-Kai", BiauKai, "標楷體", DFKai-SB, "Kaiti TC";
   --rk-hands-ai-builtin: system-ui, -apple-system, "Segoe UI", "PingFang TC", "Microsoft JhengHei UI", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
   --rk-hands-quote-builtin: "Source Han Serif TC", "Noto Serif TC", "Noto Serif CJK TC", "Songti TC", PMingLiU, MingLiU, serif;
 }
 
 :where(.rk-lang:lang(ja)) {
-  --rk-hands-human-builtin: "Klee One", Klee, "UD Digi Kyokasho N-R", "UD デジタル 教科書体 N-R", "LXGW WenKai Screen", "LXGW WenKai", "LXGW WenKai GB", serif;
+  --rk-hands-human-builtin: "Klee One", Klee, "UD Digi Kyokasho N-R", "UD デジタル 教科書体 N-R", "LXGW WenKai Screen", "LXGW WenKai", "LXGW WenKai GB", "LXGW WenKai Lite";
   --rk-hands-ai-builtin: "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", "Noto Sans CJK JP", sans-serif;
   --rk-hands-quote-builtin: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", "Noto Serif CJK JP", serif;
 }
 
 :where(.rk-lang:lang(ko)) {
-  --rk-hands-human-builtin: GungSeo, "궁서체", Gungsuh, "궁서", "Nanum Brush Script", serif;
+  --rk-hands-human-builtin: GungSeo, "궁서체", Gungsuh, "궁서", "Nanum Brush Script";
   --rk-hands-ai-builtin: "Apple SD Gothic Neo", "Malgun Gothic", "맑은 고딕", "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
   --rk-hands-quote-builtin: AppleMyungjo, Batang, "바탕", "Noto Serif KR", "Noto Serif CJK KR", serif;
 }
 
-:where(.rk-lang:lang(en)) {
-  --rk-hands-human-builtin: Literata, Georgia, serif;
+/* English, and any language without fonts of its own. */
+:where(.rk-lang:lang(en), .rk-lang:not(:lang(zh)):not(:lang(ja)):not(:lang(ko))) {
+  --rk-hands-human-builtin: Literata, Georgia;
   --rk-hands-ai-builtin: Inter, system-ui, "Segoe UI", sans-serif;
   --rk-hands-quote-builtin: "Iowan Old Style", Palatino, "Palatino Linotype", serif;
 }
 
 /* AI text */
 body.rk-hands :where(.rk-ai) {
-  font-family: var(--rk-f,) var(--rk-lang-font-ai, var(--rk-user-script-ai,) var(--rk-user-font-ai, var(--rk-font-ai-default, var(--rk-hands-ai-builtin))));
+  font-family: var(--rk-f,) var(--rk-lang-font-ai, var(--rk-user-script-ai,) var(--rk-user-lead-ai,) var(--rk-user-font-ai, var(--rk-font-ai-default, var(--rk-hands-ai-builtin))));
   font-weight: var(--rk-lang-weight-ai, var(--rk-user-weight-ai, var(--rk-weight-ai-default)));
   font-size-adjust: var(--rk-lang-size-adjust-ai, var(--rk-user-size-adjust-ai, var(--rk-size-adjust-ai-default)));
   letter-spacing: var(--rk-lang-tracking-ai, var(--rk-user-tracking-ai, var(--rk-tracking-ai-default)));
@@ -205,7 +214,7 @@ body.rk-hands :where(.rk-ai) {
 
 /* Quotes */
 body.rk-hands :where(.rk-quote) {
-  font-family: var(--rk-lang-font-quote, var(--rk-user-script-quote,) var(--rk-user-font-quote, var(--rk-font-quote-default, var(--rk-hands-quote-builtin))));
+  font-family: var(--rk-lang-font-quote, var(--rk-user-script-quote,) var(--rk-user-lead-quote,) var(--rk-user-font-quote, var(--rk-font-quote-default, var(--rk-hands-quote-builtin))));
   font-weight: var(--rk-lang-weight-quote, var(--rk-user-weight-quote, var(--rk-weight-quote-default)));
   font-size-adjust: var(--rk-lang-size-adjust-quote, var(--rk-user-size-adjust-quote, var(--rk-size-adjust-quote-default)));
   letter-spacing: var(--rk-lang-tracking-quote, var(--rk-user-tracking-quote, var(--rk-tracking-quote-default)));
@@ -216,12 +225,17 @@ body.rk-hands :where(.rk-quote) {
 /* The human hand: the author's own words in AI text, and with .rk-hands-text all human-written text. */
 body.rk-hands :where(.rk-island),
 body.rk-hands.rk-hands-text :where(.markdown-source-view .cm-content, .markdown-rendered, .rk-lang) {
-  font-family: var(--rk-lang-font-human, var(--rk-user-script-human,) var(--rk-user-font-human, var(--rk-font-human-default, var(--rk-hands-human-builtin))));
+  font-family: var(--rk-lang-font-human, var(--rk-user-script-human,) var(--rk-user-lead-human,) var(--rk-user-font-human, var(--rk-font-human-default, var(--rk-hands-human-builtin)))), serif;
   font-weight: var(--rk-lang-weight-human, var(--rk-user-weight-human, var(--rk-weight-human-default)));
   font-size-adjust: var(--rk-lang-size-adjust-human, var(--rk-user-size-adjust-human, var(--rk-size-adjust-human-default)));
   letter-spacing: var(--rk-lang-tracking-human, var(--rk-user-tracking-human, var(--rk-tracking-human-default)));
   font-feature-settings: var(--rk-lang-features-human, var(--rk-user-features-human, var(--rk-features-human-default)));
   font-variation-settings: var(--rk-lang-variations-human, var(--rk-user-variations-human, var(--rk-variations-human-default)));
+}
+
+/* Body text on a device without the built-in human fonts keeps the theme's font: the note does not change for nothing, and the underlines still tell the authors apart. */
+body.rk-hands.rk-hands-text :where(.markdown-source-view .cm-content, .markdown-rendered, .rk-lang) {
+  font-family: var(--rk-lang-font-human, var(--rk-user-script-human,) var(--rk-user-lead-human,) var(--rk-user-font-human, var(--rk-font-human-default, var(--rk-hands-human-builtin)))), var(--font-text, serif);
 }
 
 /* A reading view's title, properties and backlinks are not body text: they keep the text font, as in live preview. */
@@ -712,6 +726,9 @@ body.rk-print-window.rk-print-preview > .print {
 .rk-hands-missing {
   color: var(--text-faint);
 }
+.rk-hands-offer-import {
+  white-space: nowrap;
+}
 .rk-hands-warn {
   flex-basis: 100%;
   margin-top: 8px;
@@ -738,9 +755,121 @@ body.rk-print-window.rk-print-preview > .print {
 .rk-hands-pick-item {
   font-family: var(--rk-pick-font), var(--font-interface);
 }
+.rk-hands-pick-vault {
+  margin-inline-start: var(--size-4-2);
+  color: var(--text-faint);
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-smaller);
+}
 .rk-hands-preview-head,
 .rk-hands-preview-label,
 .rk-hands-used,
 .rk-hands-warn {
   font-family: var(--font-interface);
+}
+
+/* ── What's new ──────────────────────────────────────────────── */
+
+.rk-news {
+  width: min(760px, 92vw);
+}
+.rk-news-lead {
+  margin-top: 0;
+}
+.rk-news-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+.rk-news-panel {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  padding: 10px 14px;
+}
+.rk-news-label {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+.rk-news-sample {
+  font-family: var(--font-text);
+  font-size: var(--font-text-size);
+  line-height: var(--line-height-normal);
+}
+.rk-news-sample p {
+  margin: 0.5em 0 0;
+}
+.rk-news-warn {
+  margin-top: 1em;
+  color: var(--text-warning);
+  font-size: var(--font-ui-small);
+}
+.rk-news-fix {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-4-3);
+  margin-top: var(--size-4-2);
+}
+.rk-news-foot {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+.rk-news-bar {
+  align-items: center;
+}
+.rk-news-lang {
+  display: flex;
+  align-items: center;
+  margin-right: auto;
+  color: var(--text-faint);
+  font-size: var(--font-ui-small);
+}
+.rk-news .rk-news-lang-opt {
+  height: auto;
+  padding: 2px 4px;
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: var(--text-faint);
+  font-size: inherit;
+}
+.rk-news .rk-news-lang-opt:hover {
+  color: var(--text-muted);
+}
+.rk-news .rk-news-lang-opt[aria-pressed="true"] {
+  color: var(--text-normal);
+}
+/* A finger needs a larger target than the text. */
+.is-mobile .rk-news .rk-news-lang-opt {
+  padding: 12px 10px;
+}
+
+/* The colour look, with Hands switched on in the settings: the theme's fonts and the full colour. */
+.rk-news-colour :is(.rk-ai, .rk-quote) {
+  font-family: inherit;
+  font-weight: inherit;
+  font-size-adjust: inherit;
+  letter-spacing: inherit;
+  font-feature-settings: inherit;
+  font-variation-settings: inherit;
+}
+.rk-news-colour .rk-style-color {
+  color: color-mix(in srgb, var(--rk-c, #8b5cf6) calc(100% * var(--rk-strength)), currentColor);
+}
+
+/* The Hands look, with Hands switched off in the settings: the same fonts as the rules above. */
+.rk-news-hands.rk-news-body {
+  font-family: var(--rk-lang-font-human, var(--rk-user-script-human,) var(--rk-user-lead-human,) var(--rk-user-font-human, var(--rk-font-human-default, var(--rk-hands-human-builtin)))), var(--font-text, serif);
+}
+.rk-news-hands .rk-ai {
+  font-family: var(--rk-f,) var(--rk-lang-font-ai, var(--rk-user-script-ai,) var(--rk-user-lead-ai,) var(--rk-user-font-ai, var(--rk-font-ai-default, var(--rk-hands-ai-builtin))));
+}
+.rk-news-hands .rk-quote {
+  font-family: var(--rk-lang-font-quote, var(--rk-user-script-quote,) var(--rk-user-lead-quote,) var(--rk-user-font-quote, var(--rk-font-quote-default, var(--rk-hands-quote-builtin))));
+}
+.rk-news-hands :is(.rk-ai, .rk-quote).rk-style-color {
+  color: color-mix(in oklch, var(--rk-c, #8b5cf6) var(--rk-hands-tint, 22%), var(--text-normal));
+}
+body.rk-mode-writing .rk-news-hands :is(.rk-ai, .rk-quote).rk-style-color {
+  color: inherit;
 }

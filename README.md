@@ -106,8 +106,8 @@ Rakkan is in Obsidian's [community plugins](https://community.obsidian.md/plugin
 Rakkan makes no network requests and collects no data.
 
 - **Clipboard.** Rakkan reads the clipboard only when you run **Paste as AI-generated**, **Paste as quote** or **Paste revision**. When you copy, it puts the text on the clipboard without markers.
-- **Vault.** It reads the notes in your vault only to search them while ignoring markers, and to rewrite them when you run **Remove markers from the entire vault** or **Restore markers from the authorship archive**. Removal writes `rakkan-authorship.json` at the root of the vault: where the markers were, without the text. Hands loads the font files you add to the vault.
-- **Fonts.** It reads the names of the installed fonts only when you select **Choose from system fonts**. **Copy as CSS snippet** puts the Hands settings on the clipboard.
+- **Vault.** It reads the notes in your vault only to search them while ignoring markers, and to rewrite them when you run **Remove markers from the entire vault** or **Restore markers from the authorship archive**. Removal writes `rakkan-authorship.json` at the root of the vault: where the markers were, without the text. Hands loads the font files you add to or import into the vault; its download links open in the browser.
+- **Fonts.** It reads the names of the installed fonts only when you open **Choose font** on a computer. **Copy as CSS snippet** puts the Hands settings on the clipboard.
 - **PDF.** On desktop, **Export as PDF** prints through Electron, as Obsidian's own Export to PDF does. It saves the file where you choose in the save dialog, which may be outside your vault.
 
 ## Development

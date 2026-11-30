@@ -3,9 +3,12 @@ import { Text } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import {
   aiFontRef,
+  allGroupKeys,
   DEFAULT_HANDS,
   emptyGroup,
   faceSpecs,
+  appNoteLang,
+  notePreset,
   fontVar,
   frontmatterLang,
   frontmatterOf,
@@ -75,7 +78,7 @@ describe("hands variables", () => {
     const v = handsBodyVars(on({ tint: 30, groups: { default: { human: { stack: "KaiTi", weight: "500" }, ai: { stack: "" }, quote: { stack: "", letterSpacing: "0.02em" } } } }));
     expect(v).toEqual({
       "--rk-hands-tint": "30%",
-      "--rk-user-font-human": "KaiTi",
+      "--rk-user-lead-human": "KaiTi,",
       "--rk-user-weight-human": "500",
       "--rk-user-tracking-quote": "0.02em",
     });
@@ -89,7 +92,7 @@ describe("hands variables", () => {
     expect(v["--rk-user-script-ai"]).toBe(`"${scriptFamily("ai", "default")}",`);
     expect(v["--rk-user-font-ai"]).toBeUndefined();
     expect(v["--rk-user-script-human"]).toBe(`"${scriptFamily("human", "default")}",`);
-    expect(v["--rk-user-font-human"]).toBe("KaiTi");
+    expect(v["--rk-user-lead-human"]).toBe("KaiTi,");
     // A var() in a body variable would be resolved on the body, out of reach of the note's language.
     for (const value of Object.values(v)) expect(value).not.toContain("var(");
   });
@@ -225,15 +228,57 @@ describe("hands font faces", () => {
   });
 });
 
+describe("note language", () => {
+  it("takes the app's language for a note that names none, the simplified Chinese fonts needing none", () => {
+    expect(appNoteLang("zh")).toBeNull();
+    expect(appNoteLang("zh-TW")).toBe("zh-Hant");
+    expect(appNoteLang("ja")).toBe("ja");
+    expect(appNoteLang("ko")).toBe("ko");
+    expect(appNoteLang("en")).toBe("en");
+    expect(appNoteLang("de")).toBe("en");
+    expect(appNoteLang("")).toBe("en");
+  });
+
+  it("gives a language without fonts of its own the English ones", () => {
+    expect(notePreset(null)).toBe("zh-Hans");
+    expect(notePreset("zh-HK")).toBe("zh-Hant");
+    expect(notePreset("en-GB")).toBe("en");
+    expect(notePreset("de")).toBe("en");
+    const css = readFileSync("styles.css", "utf8");
+    expect(css).toContain(":where(.rk-lang:lang(en), .rk-lang:not(:lang(zh)):not(:lang(ja)):not(:lang(ko))) {");
+  });
+});
+
 describe("hands stylesheet", () => {
   it("keeps the built-in fonts of styles.css in step with the presets", () => {
     const css = readFileSync("styles.css", "utf8");
     const block = (sel: string) => css.slice(css.indexOf(sel), css.indexOf("}", css.indexOf(sel)));
-    expect(block("body {\n  --rk-hands-human-builtin")).toContain(`--rk-hands-human-builtin: ${PRESET_STACKS["zh-Hans"].human};`);
+    // The human lists without their generic family, which the rules add.
+    const stack = (id: keyof typeof PRESET_STACKS, role: "human" | "ai" | "quote") => (role === "human" ? PRESET_STACKS[id][role].replace(/, serif$/, "") : PRESET_STACKS[id][role]);
+    const body = block("body {\n  --rk-hands-human-builtin");
+    for (const role of ["human", "ai", "quote"] as const) expect(body).toContain(`--rk-hands-${role}-builtin: ${stack("zh-Hans", role)};`);
+    // Japanese fonts would draw Chinese in Japanese forms, with the simplified characters from another font.
+    expect(body).not.toMatch(/Hiragino Mincho|Yu Mincho|Yu Gothic|Hiragino Sans/);
     for (const id of ["zh-Hant", "ja", "ko", "en"] as const) {
       const b = block(`:where(.rk-lang:lang(${id})`);
-      for (const role of ["human", "ai", "quote"] as const) expect(b).toContain(`--rk-hands-${role}-builtin: ${PRESET_STACKS[id][role]};`);
+      for (const role of ["human", "ai", "quote"] as const) expect(b).toContain(`--rk-hands-${role}-builtin: ${stack(id, role)};`);
     }
+  });
+
+  it("falls back to a serif for the author's words in AI text, and to the theme's font for body text", () => {
+    const css = readFileSync("styles.css", "utf8");
+    const rule = (sel: string) => {
+      const at = css.indexOf(`${sel} {\n  font-family:`);
+      expect(at).toBeGreaterThan(-1);
+      return css.slice(at, css.indexOf(";", at));
+    };
+    const body = "body.rk-hands.rk-hands-text :where(.markdown-source-view .cm-content, .markdown-rendered, .rk-lang)";
+    // After the whole chain, so that a language's list, which takes the place of the rest, has it too.
+    expect(rule(`body.rk-hands :where(.rk-island),\n${body}`)).toMatch(/var\(--rk-hands-human-builtin\)\)\)\), serif$/);
+    // The later rule, of the same weight, is the one body text takes.
+    const own = css.lastIndexOf(`\n${body} {\n  font-family:`);
+    expect(own).toBeGreaterThan(css.indexOf(`,\n${body} {`));
+    expect(css.slice(own, css.indexOf(";", own))).toMatch(/var\(--rk-hands-human-builtin\)\)\)\), var\(--font-text, serif\)$/);
   });
 
   it("puts a family's or a model's font before the AI stack, so a font without CJK falls through to it", () => {
@@ -247,13 +292,13 @@ describe("hands stylesheet", () => {
     const def = emptyGroup();
     def.human = { stack: "", perScript: { han: "SimSun" } };
     const ja = emptyGroup();
-    ja.human = { stack: "Georgia" };
+    ja.human = { stack: "Georgia, serif" };
     ja.ai = { stack: "", perScript: { kana: "Klee One" } };
     const h = on({ groups: { default: def, ja } });
     expect(handsBodyVars(h)["--rk-user-script-human"]).toBe(`"${scriptFamily("human", "default")}",`);
     const vars = handsLangVars(h, "ja")?.vars ?? {};
     // A stack of its own: nothing of the default group comes before it.
-    expect(vars["--rk-lang-font-human"]).toBe("Georgia");
+    expect(vars["--rk-lang-font-human"]).toBe("Georgia, serif");
     expect(Object.keys(vars).some((k) => k.includes("script"))).toBe(false);
     // Per-script fonts only: what follows them is what the stylesheet falls back on without a language.
     const ai = vars["--rk-lang-font-ai"] ?? "";
@@ -267,11 +312,36 @@ describe("hands stylesheet", () => {
     }
   });
 
+  it("follows a stack that ends in no generic family with the built-in fonts of the note's language", () => {
+    const css = readFileSync("styles.css", "utf8");
+    const def = emptyGroup();
+    def.human = { stack: `"Comic Neue"` };
+    def.quote = { stack: "Georgia, serif" };
+    const ja = emptyGroup();
+    ja.human = { stack: "Klee One" };
+    ja.ai = { stack: "Inter", perScript: { kana: "Klee One" } };
+    const h = on({ groups: { default: def, ja } });
+    const body = handsBodyVars(h);
+    expect(body["--rk-user-lead-human"]).toBe(`"Comic Neue",`);
+    expect(body["--rk-user-font-human"]).toBeUndefined();
+    expect(body["--rk-user-font-quote"]).toBe("Georgia, serif");
+    expect(body["--rk-user-lead-quote"]).toBeUndefined();
+    expect(allGroupKeys("user")).toContain("--rk-user-lead-human");
+    const vars = handsLangVars(h, "ja")?.vars ?? {};
+    expect(vars["--rk-lang-font-human"]).toBe("Klee One, var(--rk-font-human-default, var(--rk-hands-human-builtin))");
+    expect(vars["--rk-lang-font-ai"]).toBe(`"${scriptFamily("ai", "ja")}", Inter, var(--rk-font-ai-default, var(--rk-hands-ai-builtin))`);
+    // The lead goes before the theme's and the built-in fonts, which stand where the default group sets no stack.
+    for (const role of ["human", "ai", "quote"] as const) {
+      const chain = `var(--rk-user-script-${role},) var(--rk-user-lead-${role},) var(--rk-user-font-${role}, var(--rk-font-${role}-default, var(--rk-hands-${role}-builtin)`;
+      expect(css.split(chain).length - 1).toBe(role === "human" ? 3 : 2);
+    }
+  });
+
   it("writes stacks, family and model classes, and language groups, without per-script families", () => {
     const g = emptyGroup();
     g.human = { stack: "KaiTi", perScript: { han: "KaiTi" } };
     const css = handsCss(on({ groups: { default: g, ja: presetGroup("ja") }, familyFont: { claude: "Georgia" }, modelFont: { "gpt-5": "Inter", "@k": "Arial" } }), { langGroups: true });
-    expect(css).toContain("--rk-user-font-human: KaiTi;");
+    expect(css).toContain("--rk-user-lead-human: KaiTi,;");
     expect(css).not.toContain("Rakkan Human");
     expect(css).toContain(`.rk-fam-claude { --rk-f: var(${fontVar("fam", "claude")}),; }`);
     expect(css).toContain(`.rk-model-gpt-5 { --rk-f: var(${fontVar("model", "gpt-5")}),; }`);

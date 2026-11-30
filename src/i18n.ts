@@ -16,8 +16,15 @@ export function setLanguage(pref: Language, system = "en") {
 
 export const language = (): "zh" | "en" => current;
 
+/** `t` for a given language, whatever the interface is set to (a window with its own language switch). */
+export function textIn(lang: "zh" | "en"): (zh: string, vars?: Record<string, string | number>) => string {
+  return (zh, vars) => {
+    const text = lang === "en" ? (en[zh] ?? zh) : zh;
+    return vars ? text.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? "")) : text;
+  };
+}
+
 /** Translate `zh`; `{name}` in the text is replaced from `vars`. */
 export function t(zh: string, vars?: Record<string, string | number>): string {
-  const text = current === "en" ? (en[zh] ?? zh) : zh;
-  return vars ? text.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? "")) : text;
+  return textIn(current)(zh, vars);
 }

@@ -27,7 +27,8 @@ export async function demoObsidian({ obsidian = DEFAULT_PATH, port = 9333, setti
   const plugin = join(vault, ".obsidian", "plugins", "rakkan");
   mkdirSync(plugin, { recursive: true });
   for (const f of ["main.js", "manifest.json", "styles.css"]) copyFileSync(f, join(plugin, f));
-  writeFileSync(join(plugin, "data.json"), JSON.stringify(settings));
+  // No what's-new window over the pictures, unless the settings ask for it.
+  writeFileSync(join(plugin, "data.json"), JSON.stringify({ notices: false, ...settings }));
   writeFileSync(join(vault, ".obsidian", "community-plugins.json"), JSON.stringify(["rakkan"]));
   writeFileSync(join(vault, ".obsidian", "app.json"), JSON.stringify({ propertiesInDocument: "hidden" }));
   writeFileSync(join(vault, ".obsidian", "appearance.json"), JSON.stringify(appearance));

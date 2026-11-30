@@ -9,7 +9,9 @@ import { processWithoutLines } from "./obsidian/embeds";
 import { DEFAULT_SETTINGS, RakkanSettingTab, type RakkanSettings } from "./obsidian/settings";
 import { colorVars } from "./cm6/colors";
 import { loadHands } from "./cm6/hands";
-import { HandsView } from "./obsidian/hands";
+import { importFonts } from "./obsidian/fontimport";
+import { HandsView, textFontSet } from "./obsidian/hands";
+import { hasHandsLook, NOTICE_ID, NOTICE_KEY, NoticeModal } from "./obsidian/whatsnew";
 import { appDocuments } from "./obsidian/windows";
 import { DiagnosticsModal, statusText } from "./obsidian/statusbar";
 import { NativeSearch } from "./obsidian/search";
@@ -46,6 +48,8 @@ export default class RakkanPlugin extends Plugin {
   private plainNotes = new PlainNotes(this.app);
   /** Hands: the body classes, the font faces, the note's language on its containers. */
   private hands = new HandsView(this.app);
+  /** No saved settings when the plugin loaded: a first install. */
+  private fresh = false;
 
   override async onload() {
     await this.loadSettings();
@@ -114,6 +118,7 @@ export default class RakkanPlugin extends Plugin {
       refreshStatus();
       // Reading views restored before the plugin loaded were rendered without it.
       this.refresh();
+      this.showNotice();
     });
 
     // Re-read the author book when its note changes.
@@ -297,6 +302,11 @@ export default class RakkanPlugin extends Plugin {
         const view = this.app.workspace.getActiveViewOfType(MarkdownView);
         new DiagnosticsModal(this.app, this.lastResult?.diagnostics ?? [], view).open();
       },
+    });
+    this.addCommand({
+      id: "show-notice",
+      name: t("新功能介绍"),
+      callback: () => this.openNotice(),
     });
   }
 
@@ -610,7 +620,8 @@ export default class RakkanPlugin extends Plugin {
 
   async loadSettings() {
     const saved = (await this.loadData()) as Partial<RakkanSettings> | null;
-    this.settings = { ...DEFAULT_SETTINGS, ...saved, hands: loadHands(saved?.hands) };
+    this.fresh = !saved;
+    this.settings = { ...DEFAULT_SETTINGS, ...saved, hands: loadHands(saved ? saved.hands : DEFAULT_SETTINGS.hands) };
     setLanguage(this.settings.language, getLanguage());
     // Drop style names that no longer exist (the old background styles).
     const s = this.settings;
@@ -653,6 +664,43 @@ export default class RakkanPlugin extends Plugin {
     if (want) return child ?? this.addChild(make());
     if (child) this.removeChild(child);
     return null;
+  }
+
+  /**
+   * Once per notice on each device: on a first install, or after an update to a look the settings do not already give.
+   * Kept in the device's storage, not in data.json: nothing is written unless asked, so a phone that has not yet
+   * received the synced settings cannot send its defaults over another device's.
+   */
+  private showNotice() {
+    const s = this.settings;
+    if (this.app.loadLocalStorage(NOTICE_KEY) === NOTICE_ID) return;
+    this.app.saveLocalStorage(NOTICE_KEY, NOTICE_ID);
+    if (s.notices && (this.fresh || !hasHandsLook(s))) this.openNotice(this.fresh);
+  }
+
+  openNotice(fresh = false) {
+    new NoticeModal(this.app, {
+      fresh,
+      settings: this.settings,
+      authors: this.authors,
+      textFontSet: textFontSet(this.app),
+      importFonts: (doc) => this.importFonts(doc),
+      save: () => this.saveSettings(),
+      preview: (on) => this.hands.preview(on),
+    }).open();
+  }
+
+  /** Ask for font files on the device, put them in the vault for Hands, and load them; returns the families added. */
+  async importFonts(doc: Document): Promise<string[]> {
+    const added = await importFonts(this.app, this.settings.hands, doc);
+    if (!added.length) return added;
+    try {
+      await this.saveHands();
+      await this.hands.syncFonts();
+    } catch (e) {
+      console.error("Rakkan: imported fonts could not be saved or loaded", e);
+    }
+    return added;
   }
 
   async saveSettings() {

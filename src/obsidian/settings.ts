@@ -41,12 +41,14 @@ export interface RakkanSettings extends Omit<StyleSettings, "authors"> {
   pdf: PdfOptions;
   /** Hands: a typeface for each kind of author. */
   hands: HandsSettings;
+  /** Show what a new version brings, once, after an update. */
+  notices: boolean;
 }
 
 export const DEFAULT_SETTINGS: RakkanSettings = {
   familyColors: true,
-  aiStyle: "color",
-  quoteStyle: "color",
+  aiStyle: "underline",
+  quoteStyle: "underline",
   familyStyle: {},
   modelStyle: {},
   forceStyle: "",
@@ -66,7 +68,9 @@ export const DEFAULT_SETTINGS: RakkanSettings = {
   pdf: DEFAULT_PDF,
   bookPath: "AUTHORS.md",
   language: "auto",
-  hands: DEFAULT_HANDS,
+  // A first install. Settings saved before Hands existed have none, and get DEFAULT_HANDS (off).
+  hands: { ...DEFAULT_HANDS, enabled: true, bodyText: true },
+  notices: true,
 };
 
 const styleLabels = (): Record<StyleName, string> => ({
@@ -107,6 +111,8 @@ export class RakkanSettingTab extends PluginSettingTab {
       saveLight: () => this.plugin.saveHands(),
       refresh: () => this.refresh(),
       prepare: (doc) => this.plugin.prepareHands(doc),
+      importFonts: (doc) => this.plugin.importFonts(doc),
+      underlined: () => this.plugin.settings.aiStyle === "underline" && this.plugin.settings.quoteStyle === "underline",
     });
   }
 
@@ -496,6 +502,14 @@ export class RakkanSettingTab extends PluginSettingTab {
             desc: t("如果 Rakkan 对你有用，欢迎在 GitHub 上点个 Star。"),
             render: (r) => r.addButton((b) => b.setButtonText("GitHub").onClick(() => window.open(REPO_URL))),
           },
+          row(t("更新后介绍新功能"), t("新版本带来值得一看的变化时，更新后弹出一次介绍。"), (r) =>
+            r.addToggle((t) =>
+              t.setValue(s.notices).onChange(async (v) => {
+                s.notices = v;
+                await save();
+              }),
+            ),
+          ),
         ],
       },
     ];

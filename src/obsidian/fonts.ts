@@ -39,6 +39,7 @@ export class HandsFonts {
         const descriptors: FontFaceDescriptors = {};
         if (s.unicodeRange) descriptors.unicodeRange = s.unicodeRange;
         if (s.weight) descriptors.weight = s.weight;
+        if (s.style) descriptors.style = s.style;
         const face = new FontFaceOf(s.family, s.source, descriptors);
         faceSet(doc).add(face);
         faces.push(face);

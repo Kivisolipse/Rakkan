@@ -316,8 +316,8 @@ export const en: Record<string, string> = {
   "按作者种类换字体": "Typeface by kind of author",
   "人写的文字用楷体，AI 用黑体，引文用宋体；日文、韩文、英文各有对应的字体。只改变显示，不改动笔记。":
     "Human text in a kaiti, AI text in a sans, quotes in a book serif, with counterparts for Japanese, Korean and English. Changes the display only; notes are not modified.",
-  "正文也用人写的字体": "Human font for body text",
-  "关闭时，仅 AI 文字中的原创部分使用人写的字体。外观设置中指定了正文字体时，正文保持该字体。":
+  "正文使用人写字体": "Human font for body text",
+  "关闭时，仅 AI 文字中的原创部分使用人写字体。外观设置中指定了正文字体时，正文保持该字体。":
     "When off, only the human-written parts of AI text use the human font. A text font set in Appearance takes precedence for body text.",
   "家族色比例": "Family colour share",
   "审阅模式下，AI 文字和引文混入家族颜色的比例（百分比）。写作模式不着色。":
@@ -343,28 +343,38 @@ export const en: Record<string, string> = {
   "中英混排": "Chinese and English",
   "人写": "Human",
   "引文": "Quote",
-  "人写的文字：AI 文字中的原创部分，以及打开上方选项后的正文。字体栈以逗号分隔，按顺序回退；留空使用内置字体。":
-    "Human-written text: the human parts of AI text, and body text when enabled above. A comma-separated font stack, tried in order; empty uses the built-in fonts.",
+  "人写的文字：AI 文字中的原创部分，以及打开上方选项后的正文。字体栈以逗号分隔，按顺序回退；不以 serif、sans-serif 等通用字体族结尾时，其后接笔记语言的内置字体；留空使用内置字体。":
+    "Human-written text: the human parts of AI text, and body text when enabled above. A comma-separated font stack, tried in order; one that does not end in a generic family such as serif or sans-serif is followed by the built-in fonts of the note's language; empty uses the built-in fonts.",
   "AI 写的文字。": "AI-written text.",
   "引用他人的文字。": "Text quoted from others.",
-  "从系统字体中选": "Choose from system fonts",
   "字重、字距、OpenType 特性与按文字系统指定的字体": "Weight, spacing, OpenType features and fonts per script",
-  "无法读取系统字体": "System fonts could not be read",
-  "搜索系统字体": "Search system fonts",
   "按文字系统指定的字体": "Fonts per script",
   "{name} 未安装": "{name} not installed",
-  "下载霞鹜文楷": "Download LXGW WenKai",
   "{lang}：人写与 AI 显示为同一字体": "{lang}: human and AI text show in the same font",
   "{lang}：人写与引文显示为同一字体": "{lang}: human text and quotes show in the same font",
+  "可换用其他字体，或添加库里的字体文件。": "Choose other fonts, or add font files in the vault.",
   "可换用其他字体，或为 AI 文字改用下划线样式、调高家族色比例。":
     "Choose another font, or use the underline style for AI text or a higher family colour share.",
   "按家族或模型指定 AI 字体": "AI font by family or model",
   "每行一项：家族、模型 ID 或 @key = 字体栈。模型优先于家族；字体中没有的字符使用 AI 字体栈。":
     "One per line: family, model ID or @key = font stack. A model takes precedence over its family; characters the fonts lack use the AI stack.",
   "库里的字体文件": "Font files in the vault",
-  "加载库中的字体文件（.ttf、.otf、.woff、.woff2），在字体栈中按名称使用。中文字体文件较大，建议使用 woff2 或子集，并会占用同步空间。iPhone 和 iPad 只能用这种方式使用系统以外的字体。":
-    "Loads font files from the vault (.ttf, .otf, .woff, .woff2) for use by name in font stacks. Chinese fonts are large: woff2 or a subset is recommended, and they take up sync space. On iPhone and iPad this is the only way to use fonts the system does not provide.",
-  "添加…": "Add…",
+  "从设备导入字体文件（.ttf、.otf、.woff、.woff2），或选用库中已有的文件。文件存入附件文件夹，随库同步，按字体自身的名称使用：内置字体栈列出的字体导入后即生效。iPhone 和 iPad 只能用这种方式使用系统以外的字体。":
+    "Import font files from the device (.ttf, .otf, .woff, .woff2), or use files already in the vault. The files go in the attachment folder, sync with the vault, and are used by the font's own name: a font the built-in stacks list takes effect once imported. On iPhone and iPad this is the only way to use fonts the system does not provide.",
+  "从库中添加…": "Add from vault…",
+  "导入…": "Import…",
+  "导入字体文件…": "Import font files…",
+  "霞鹜文楷": "LXGW WenKai",
+  "霞鹜文楷 TC": "LXGW WenKai TC",
+  "下载 {name}（{size}）": "Download {name} ({size})",
+  "下载{name}（{size}）": "Download {name} ({size})",
+  "已导入：{names}。可在人写、AI、引文的「选择字体」中选用。": "Imported: {names}. Choose it for your words, AI text or quotes with Choose font.",
+  "选择字体": "Choose font",
+  "搜索字体": "Search fonts",
+  "库中": "In vault",
+  "不是字体文件：{name}": "Not a font file: {name}",
+  "无法导入：{name}": "Could not import: {name}",
+  "已导入：{names}": "Imported: {names}",
   "移除": "Remove",
   "选择字体文件": "Choose a font file",
   "库中没有字体文件（.ttf、.otf、.woff、.woff2）": "The vault has no font files (.ttf, .otf, .woff, .woff2)",
@@ -390,4 +400,30 @@ export const en: Record<string, string> = {
   "假名": "Kana",
   "谚文": "Hangul",
   "中日韩标点": "CJK punctuation",
+  "欢迎使用 Rakkan": "Welcome to Rakkan",
+  "新功能：字迹": "New: Hands",
+  "Rakkan 默认使用字迹：人写、AI 与引文各用一种字体，AI 与引文加下划线。":
+    "Rakkan uses Hands by default: your words, AI text and quotes each in a typeface of their own, AI text and quotes underlined.",
+  "人写、AI 与引文各用一种字体，AI 与引文加下划线。只改变显示，不改动文件。":
+    "Your words, AI text and quotes each in a typeface of their own, AI text and quotes underlined. Only the display changes; no file is modified.",
+  "现在": "Current",
+  "字迹＋下划线": "Hands with underlines",
+  "字迹＋下划线（当前）": "Hands with underlines (current)",
+  "可在设置中随时更改。": "This can be changed at any time in the settings.",
+  "改用彩色字": "Use coloured text",
+  "使用字迹": "Use Hands",
+  "保持现状": "Keep current",
+  "更新后介绍新功能": "What's new after updates",
+  "新版本带来值得一看的变化时，更新后弹出一次介绍。": "After an update with notable changes, show them once.",
+  "新功能介绍": "What's new",
+  "本机缺少所需字体：AI 与引文显示为同一字体，仍以下划线区分。":
+    "A font is missing on this device: AI text and quotes share a typeface. The underlines still tell them apart.",
+  "本机缺少所需字体：人写与 AI 显示为同一字体，仍以下划线区分。":
+    "A font is missing on this device: your words and AI text share a typeface. The underlines still tell them apart.",
+  "本机缺少所需字体：人写与引文显示为同一字体，仍以下划线区分。":
+    "A font is missing on this device: your words and quotes share a typeface. The underlines still tell them apart.",
+  "本机缺少所需字体：人写、AI 与引文显示为同一字体，仍以下划线区分。":
+    "Fonts are missing on this device: your words, AI text and quotes share a typeface. The underlines still tell them apart.",
+  "本机未安装人写字体：正文保持主题字体，仍以下划线区分。":
+    "The font for your words is not installed on this device: body text keeps the theme's font, and the underlines still tell the authors apart.",
 };
