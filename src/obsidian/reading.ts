@@ -60,6 +60,11 @@ function collectGroups(el: HTMLElement): Group[] {
         const t = child.textContent ?? "";
         if (!t) continue;
         const g = groupFor(child);
+        // Markers on either side of an element's edge were apart in the source, with syntax between
+        // (`&&[链接&&我&&](u)&&`): a placeholder keeps them from reading as one run.
+        const last = g.items[g.items.length - 1];
+        const end = g.text[g.text.length - 1];
+        if (last && last.node.parentElement !== child.parentElement && (end === "&" || end === "@") && t[0] === end) g.text += PLACEHOLDER;
         g.items.push({ node: child, start: g.text.length, len: t.length });
         g.text += t;
       } else if (child.nodeType === Node.ELEMENT_NODE) {

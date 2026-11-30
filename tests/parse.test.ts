@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { familyOf, parse, signatureFamily, stripMarkers } from "../src/core";
+import { familyOf, parse, parseLine, signatureFamily, stripMarkers } from "../src/core";
 import { codes, marks, owners } from "./helpers";
 
 describe("inline markers", () => {
@@ -315,5 +315,18 @@ describe("stats", () => {
 
   it("counts surrogate pairs once", () => {
     expect(parse("😀&&😀&&").stats).toMatchObject({ human: 1, ai: 1 });
+  });
+});
+
+describe("rendered text (reading view)", () => {
+  const ctx = { base: { kind: "human", explicit: false }, pair: "human", mode: "prose", ampLen: 2, atLen: 2, inComment: false, rendered: true } as const;
+  const read = (text: string) =>
+    parseLine(text, ctx)
+      .segments.filter((s) => s.role === "text")
+      .map((s) => `${s.attr.kind === "ai" ? "A" : "H"}:${text.slice(s.from, s.to)}`);
+
+  it("reads two markers kept apart by a placeholder where the source had link syntax between them", () => {
+    // `人 &&[链接&&我&&](u)&& 人` renders as 人 &&<a>链接&&我&&</a>&& 人; the reading view puts the placeholder at the link's edge.
+    expect(read("人 &&链接&&我&&\uFFFC&& 人")).toEqual(["H:人 ", "A:链接", "H:我", "A:\uFFFC", "H: 人"]);
   });
 });
