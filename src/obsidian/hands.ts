@@ -7,6 +7,7 @@ import type { Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { allGroupKeys, DEFAULT_HANDS, frontmatterLang, frontmatterValue, handsBodyVars, handsCss, handsLangVars, normalizeLang, type HandsSettings } from "../cm6/hands";
 import { HandsFonts } from "./fonts";
+import { appDocuments } from "./windows";
 
 /** How much of a note is read for its frontmatter while typing. */
 const HEAD = 4096;
@@ -36,7 +37,7 @@ export class HandsView extends Component {
   }
 
   override onunload() {
-    for (const doc of this.docs()) {
+    for (const doc of appDocuments(this.app)) {
       doc.body.removeClass("rk-hands", "rk-hands-text");
       doc.body.setCssProps(Object.fromEntries(this.bodyKeys.map((k) => [k, ""])));
       doc.querySelectorAll<HTMLElement>(".rk-lang").forEach((el) => this.clearLang(el));
@@ -56,7 +57,7 @@ export class HandsView extends Component {
     this.docLang = new WeakMap();
     this.attrs.clear();
     this.applyBody();
-    for (const doc of new Set([...this.docs(), ...this.fonts.documents()])) {
+    for (const doc of new Set([...appDocuments(this.app), ...this.fonts.documents()])) {
       void this.fonts.sync(h, doc);
       doc.querySelectorAll<HTMLElement>(".rk-lang:not(.cm-content)").forEach((el) => this.setLang(el, el.getAttribute("lang")));
     }
@@ -64,13 +65,6 @@ export class HandsView extends Component {
     this.app.workspace.iterateAllLeaves((leaf) => {
       if (leaf.view instanceof MarkdownView) (leaf.view.editor as unknown as { cm?: EditorView }).cm?.dispatch({});
     });
-  }
-
-  /** The documents of the main window and every popout. */
-  private docs(): Document[] {
-    const out = new Set<Document>([this.app.workspace.containerEl.doc]);
-    this.app.workspace.iterateAllLeaves((leaf) => out.add(leaf.view.containerEl.doc));
-    return [...out];
   }
 
   private applyBody() {
@@ -81,7 +75,7 @@ export class HandsView extends Component {
     const main = this.app.workspace.containerEl;
     const override = main.win.getComputedStyle(main.doc.body).getPropertyValue("--font-text-override").trim().replace(/^["']|["']$/g, "");
     const text = h.enabled && h.bodyText && (!override || override === "??");
-    for (const doc of this.docs()) {
+    for (const doc of appDocuments(this.app)) {
       doc.body.toggleClass("rk-hands", h.enabled);
       doc.body.toggleClass("rk-hands-text", text);
       doc.body.setCssProps({ ...vars, ...Object.fromEntries(stale.map((k) => [k, ""])) });

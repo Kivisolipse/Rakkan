@@ -8,7 +8,10 @@
 !/CHANGELOG.md
 # Notes handed from one work session to the next stay local as well.
 /handoff-*/
-
+# So do the development plan, the bug list and the manual test list.
+/docs/PLAN.md
+/docs/BUGS.md
+/demo-vault/TESTING.md
 
 # Local Obsidian vaults used for manual testing (the demo vault is
 # committed separately under demo-vault/ and holds only fake data).

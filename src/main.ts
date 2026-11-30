@@ -1,4 +1,4 @@
-import { editorLivePreviewField, getLanguage, MarkdownView, MenuItem, normalizePath, Notice, Plugin, TFile, type Component, type Editor, type Menu } from "obsidian";
+import { editorLivePreviewField, getLanguage, MarkdownView, MenuItem, normalizePath, Notice, Platform, Plugin, TFile, type Component, type Editor, type Menu } from "obsidian";
 import { ChangeSet } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { diffChanges, insertQuote, Parser, parseAuthor, quoteText, setBookColor, signRevision, trimPaste, type Author, type ParseResult } from "./core";
@@ -10,6 +10,7 @@ import { DEFAULT_SETTINGS, RakkanSettingTab, type RakkanSettings } from "./obsid
 import { colorVars } from "./cm6/colors";
 import { loadHands } from "./cm6/hands";
 import { HandsView } from "./obsidian/hands";
+import { appDocuments } from "./obsidian/windows";
 import { DiagnosticsModal, statusText } from "./obsidian/statusbar";
 import { NativeSearch } from "./obsidian/search";
 import { NoteSearchModal, PlainNotes, VaultSearchModal } from "./obsidian/searchwindow";
@@ -53,8 +54,8 @@ export default class RakkanPlugin extends Plugin {
     this.addChild(this.hands);
     this.applyAppearance();
     // The colours differ between the light and the dark theme.
-    this.registerEvent(this.app.workspace.on("css-change", () => this.applyColors()));
-    this.register(() => document.body.setCssProps(Object.fromEntries(this.colorKeys.map((k) => [k, ""]))));
+    this.registerEvent(this.app.workspace.on("css-change", () => this.applyBody()));
+    this.registerEvent(this.app.workspace.on("window-open", (win) => this.applyBody([win.doc])));
 
     this.registerEditorExtension(
       rakkanEditor({
@@ -556,29 +557,33 @@ export default class RakkanPlugin extends Plugin {
 
   private anchorReading() {
     // iOS has no fixed backgrounds, so the CSS there ignores the column.
-    if (document.body.hasClass("is-ios")) return;
-    document.querySelectorAll<HTMLElement>(".markdown-preview-sizer").forEach((el) => {
-      const r = el.getBoundingClientRect();
-      const x = `${r.left}px`;
-      const w = `${r.width}px`;
-      if (el.style.getPropertyValue("--rk-x") === x && el.style.getPropertyValue("--rk-w") === w) return;
-      el.setCssProps({ "--rk-x": x, "--rk-w": w });
-    });
+    if (Platform.isIosApp) return;
+    for (const doc of appDocuments(this.app)) {
+      doc.querySelectorAll<HTMLElement>(".markdown-preview-sizer").forEach((el) => {
+        const r = el.getBoundingClientRect();
+        const x = `${r.left}px`;
+        const w = `${r.width}px`;
+        if (el.style.getPropertyValue("--rk-x") === x && el.style.getPropertyValue("--rk-w") === w) return;
+        el.setCssProps({ "--rk-x": x, "--rk-w": w });
+      });
+    }
   }
 
   private applyAppearance() {
     this.styleSnapshot = { ...(JSON.parse(JSON.stringify(this.settings)) as Omit<StyleSettings, "authors">), authors: this.authors };
-    this.applyColors();
-    document.body.toggleClass("rk-mode-writing", this.settings.mode === "writing");
-    document.body.toggleClass("rk-mode-review", this.settings.mode === "review");
+    this.applyBody();
     this.hands.set(this.settings.hands);
   }
 
-  /** Set the colour variables for the current theme on the body; Obsidian copies them into popout windows. */
-  private applyColors() {
-    const vars = colorVars(this.settings, document.body.hasClass("theme-dark"));
+  /** The mode classes and the colour variables for the current theme, on the body of each window. */
+  private applyBody(docs = appDocuments(this.app)) {
+    const vars = colorVars(this.settings, this.app.workspace.containerEl.doc.body.hasClass("theme-dark"));
     const stale = this.colorKeys.filter((k) => !(k in vars));
-    document.body.setCssProps({ ...vars, ...Object.fromEntries(stale.map((k) => [k, ""])) });
+    for (const doc of docs) {
+      doc.body.setCssProps({ ...vars, ...Object.fromEntries(stale.map((k) => [k, ""])) });
+      doc.body.toggleClass("rk-mode-writing", this.settings.mode === "writing");
+      doc.body.toggleClass("rk-mode-review", this.settings.mode === "review");
+    }
     this.colorKeys = Object.keys(vars);
   }
 
@@ -594,7 +599,10 @@ export default class RakkanPlugin extends Plugin {
   }
 
   override onunload() {
-    document.body.removeClass("rk-mode-writing", "rk-mode-review");
+    for (const doc of appDocuments(this.app)) {
+      doc.body.removeClass("rk-mode-writing", "rk-mode-review");
+      doc.body.setCssProps(Object.fromEntries(this.colorKeys.map((k) => [k, ""])));
+    }
   }
 
   async loadSettings() {

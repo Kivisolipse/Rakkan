@@ -224,18 +224,19 @@ function showWindow(win: Window, title: string) {
   }
 }
 
-/** A window that looks like the app, in light theme; hidden unless it is a preview. */
-function openPrintWindow(title: string, visible = false, width = 900): Window | null {
+/** A window that looks like the app's main window, in light theme; hidden unless it is a preview. */
+function openPrintWindow(app: App, title: string, visible = false, width = 900): Window | null {
   // The app creates every such window hidden and leaves showing it to whoever asked for it.
   const win = window.open("about:blank", "_blank", visible ? `popup,width=${width},height=900` : "popup,hide=true");
   if (!win) return null;
   installHelpers(win);
   const doc = win.document;
+  const main = app.workspace.containerEl.doc;
   doc.title = title;
   doc.head.createEl("base", { attr: { href: location.href } });
-  for (const node of Array.from(document.head.querySelectorAll("style, link[rel=stylesheet]"))) doc.head.appendChild(node.cloneNode(true));
-  for (const a of Array.from(document.documentElement.attributes)) doc.documentElement.setAttribute(a.name, a.value);
-  for (const a of Array.from(document.body.attributes)) doc.body.setAttribute(a.name, a.value);
+  for (const node of Array.from(main.head.querySelectorAll("style, link[rel=stylesheet]"))) doc.head.appendChild(node.cloneNode(true));
+  for (const a of Array.from(main.documentElement.attributes)) doc.documentElement.setAttribute(a.name, a.value);
+  for (const a of Array.from(main.body.attributes)) doc.body.setAttribute(a.name, a.value);
   doc.body.classList.remove("theme-dark");
   doc.body.classList.add("theme-light");
   if (visible) showWindow(win, title);
@@ -495,7 +496,7 @@ export async function exportPdf(app: App, file: TFile, text: string, o: PdfOptio
   });
   if (picked.canceled || !picked.filePath) return;
 
-  const win = openPrintWindow(file.basename);
+  const win = openPrintWindow(app, file.basename);
   if (!win) {
     new Notice(t("无法打开用于打印的隐藏窗口"));
     return;
@@ -564,7 +565,7 @@ export async function previewPdf(app: App, file: TFile, text: string, o: PdfOpti
   }
   const [pw, ph] = PAGES[o.pageSize];
   const pageW = (o.landscape ? ph : pw) * 96;
-  const win = openPrintWindow(t("{name}（预览）", { name: file.basename }), true, Math.round(Math.min(1400, Math.max(500, pageW + 60))));
+  const win = openPrintWindow(app, t("{name}（预览）", { name: file.basename }), true, Math.round(Math.min(1400, Math.max(500, pageW + 60))));
   if (!win) {
     new Notice(t("无法打开预览窗口"));
     return;
