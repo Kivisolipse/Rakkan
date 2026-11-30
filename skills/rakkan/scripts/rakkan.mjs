@@ -1165,16 +1165,21 @@ function stripMarkers(r, from = 0, to = r.text.length) {
 }
 
 // src/core/rewrite.ts
-function atomicRanges(content) {
+function rawAtoms(content) {
   const out = [];
   const scan = scanInline(content, { ampLen: 2, atLen: 2, prose: true });
   for (const s of scan.skips) if (s.type !== "comment") out.push({ from: s.from, to: s.to });
   for (const c of scan.cites) out.push({ from: c.from, to: c.to });
+  const links = /\[[^\]\n]*\]\([^)\n]*\)/g;
+  let l;
+  while (l = links.exec(content)) {
+    if (content[l.index - 1] !== "!") out.push({ from: l.index, to: l.index + l[0].length, text: l.index + l[0].indexOf("]") });
+  }
   const patterns = [
     /!?\[\[[^\]\n]*\]\]/g,
     // wikilinks and embeds
-    /!?\[[^\]\n]*\]\([^)\n]*\)/g,
-    // Markdown links and images
+    /!\[[^\]\n]*\]\([^)\n]*\)/g,
+    // images
     /\[\^[^\]\s]+\]/g,
     // footnotes
     // Tags. Markers before the `#` are read through, as they are before a link: a tag the model wrote is
@@ -1193,9 +1198,13 @@ function atomicRanges(content) {
   }
   const emphasis = /(\*\*|__|==|~~)\S(?:.*?\S)?\1/g;
   let e;
-  while (e = emphasis.exec(content)) out.push({ from: e.index, to: e.index + e[0].length });
+  while (e = emphasis.exec(content)) out.push({ from: e.index, to: e.index + e[0].length, delim: 2 });
   const italic = /(^|[^*])(\*[^\s*](?:[^*]*[^\s*])?\*)(?!\*)/g;
-  while (e = italic.exec(content)) out.push({ from: e.index + e[1].length, to: e.index + e[0].length });
+  while (e = italic.exec(content)) out.push({ from: e.index + e[1].length, to: e.index + e[0].length, delim: 1 });
+  return out;
+}
+function atomicRanges(content) {
+  const out = rawAtoms(content).map((a) => ({ from: a.from, to: a.to }));
   out.sort((x, y) => x.from - y.from || y.to - x.to);
   const merged = [];
   for (const r of out) {
@@ -1279,17 +1288,25 @@ function unify(chars) {
 function serialize(chars, baseOwner, escape, marker = baseOwner === "human" ? "&&" : "@@", spacesInside = false) {
   let out = "";
   let i = 0;
-  const escText = (s) => escape ? s.replace(/(^|[^&@\\])(&&|@@)(?![&@])/g, "$1\\$2") : s;
+  const added = /* @__PURE__ */ new Set();
+  const escText = (s) => {
+    for (let m = 0; m < s.length; m++) {
+      const pair = (s[m] === "&" || s[m] === "@") && s[m + 1] === s[m];
+      if (escape && pair && (m === 0 || !/[&@\\]/.test(s[m - 1])) && !/[&@]/.test(s[m + 2] ?? "")) {
+        added.add(out.length);
+        out += "\\" + s[m] + s[++m];
+      } else out += s[m];
+    }
+  };
   const esc = (run) => {
-    let s = "";
     for (let k = 0; k < run.length; ) {
       let m = k + 1;
       while (m < run.length && !!run[m].fixed === !!run[k].fixed) m++;
       const part = run.slice(k, m).map((x) => x.ch).join("");
-      s += run[k].fixed ? part : escText(part);
+      if (run[k].fixed) out += part;
+      else escText(part);
       k = m;
     }
-    return s;
   };
   while (i < chars.length) {
     const c = chars[i];
@@ -1297,15 +1314,17 @@ function serialize(chars, baseOwner, escape, marker = baseOwner === "human" ? "&
     while (j < chars.length && chars[j].owner === c.owner && chars[j].key === c.key) j++;
     const run = chars.slice(i, j);
     const text = run.map((x) => x.ch).join("");
-    if (c.owner === baseOwner || !text.trim()) out += esc(run);
+    if (c.owner === baseOwner || !text.trim()) esc(run);
     else {
       const lead = spacesInside ? 0 : text.length - text.trimStart().length;
       const trail = spacesInside ? 0 : text.length - text.trimEnd().length;
-      out += text.slice(0, lead) + marker + esc(run.slice(lead, run.length - trail)) + marker + (c.key ? `[@${c.key}]` : "") + text.slice(text.length - trail);
+      out += text.slice(0, lead) + marker;
+      esc(run.slice(lead, run.length - trail));
+      out += marker + (c.key ? `[@${c.key}]` : "") + text.slice(text.length - trail);
     }
     i = j;
   }
-  return out;
+  return { text: out, added };
 }
 function signature(chars) {
   return chars.map((c) => (c.fixed ? "F" : "") + (/\s/.test(c.ch) && !c.fixed ? "S" : c.owner === "ai" ? "A" : "H") + c.ch).join("");
@@ -1322,9 +1341,45 @@ function keepSyntaxOutside(chars, content, baseOwner) {
     }
   }
 }
+function wasOwner(c) {
+  const owner = c.orig.startsWith("ai") ? "ai" : "human";
+  const key = c.orig.slice(owner.length);
+  return key ? { owner, key } : { owner };
+}
+function atomGroups(content, chars) {
+  const index = new Map(chars.map((c, i) => [c.at, i]));
+  const glue = new Uint8Array(chars.length);
+  const within = (from, to) => {
+    const out = [];
+    for (let k = from; k < to; k++) {
+      const i = index.get(k);
+      if (i !== void 0) out.push(i);
+    }
+    return out;
+  };
+  const join2 = (ix, from = 0, to = ix.length - 1) => {
+    for (let n = Math.max(from, 0); n < Math.min(to, ix.length - 1); n++) glue[ix[n]] = 1;
+  };
+  for (const a of rawAtoms(content)) {
+    if (a.text !== void 0) join2(within(a.text, a.to));
+    else if (a.delim !== void 0) {
+      const ix = within(a.from, a.to);
+      join2(ix, 0, a.delim);
+      join2(ix, ix.length - 1 - a.delim);
+    } else join2(within(a.from, a.to));
+  }
+  const groups = [];
+  for (let i = 0; i < chars.length; i++) {
+    if (!glue[i]) continue;
+    const start = i;
+    while (glue[i]) i++;
+    groups.push(chars.slice(start, i + 1));
+  }
+  return groups;
+}
 function rewriteLineDetailed(line, ctx, edit, opts = {}) {
   if (ctx.mode !== "prose" || ctx.pair === "quote") return null;
-  const { split, units = false } = opts;
+  const { split, units = false, person = false } = opts;
   const prefix = line.slice(0, ctx.prefix);
   const content = line.slice(ctx.prefix);
   const chars = ownersOf(content, ctx, false, units);
@@ -1333,20 +1388,37 @@ function rewriteLineDetailed(line, ctx, edit, opts = {}) {
   unify(chars);
   const baseOwner = ctx.pair === "ai-block" ? "ai" : "human";
   keepSyntaxOutside(chars, content, baseOwner);
-  const byAt = new Map(chars.map((c) => [c.at, c]));
-  for (const a of atomicRanges(content)) {
-    if (split?.has(a.from)) continue;
-    let changed;
-    for (let k = a.from; k < a.to; k++) {
-      const c = byAt.get(k);
-      if (c && c.orig !== c.owner + (c.key ?? "")) changed = c;
+  const changedIn = (group) => group.filter((c) => c.orig !== c.owner + (c.key ?? ""));
+  if (person) {
+    for (const group of atomGroups(content, chars)) {
+      const changed = changedIn(group);
+      if (!changed.length) continue;
+      let to = changed[changed.length - 1];
+      if (to.owner === "human") {
+        const theirs = group.find((c) => !changed.includes(c) && /\S/.test(c.ch) && wasOwner(c).owner !== "human");
+        if (theirs) to = wasOwner(theirs);
+      }
+      for (const c of group) {
+        c.owner = to.owner;
+        if (to.key) c.key = to.key;
+        else delete c.key;
+      }
     }
-    if (!changed) continue;
-    for (let k = a.from; k < a.to; k++) {
-      const c = byAt.get(k);
-      if (c) {
-        c.owner = changed.owner;
-        c.key = changed.key;
+  } else {
+    const byAt = new Map(chars.map((c) => [c.at, c]));
+    for (const a of atomicRanges(content)) {
+      if (split?.has(a.from)) continue;
+      const group = [];
+      for (let k = a.from; k < a.to; k++) {
+        const c = byAt.get(k);
+        if (c) group.push(c);
+      }
+      const changed = changedIn(group);
+      if (!changed.length) continue;
+      const last = changed[changed.length - 1];
+      for (const c of group) {
+        c.owner = last.owner;
+        c.key = last.key;
       }
     }
   }
@@ -1359,10 +1431,10 @@ function rewriteLineDetailed(line, ctx, edit, opts = {}) {
     [false, true],
     [true, true]
   ]) {
-    const out = serialize(chars, baseOwner, escape, void 0, spacesInside);
+    const { text: out, added } = serialize(chars, baseOwner, escape, void 0, spacesInside);
     const check = ownersOf(out, ctx, false, units);
     if (!check) continue;
-    const visible = escape ? check.filter((c) => c.fixed || !(c.ch === "\\" && /[&@]/.test(out[c.at + 1] ?? ""))) : check;
+    const visible = check.filter((c) => !added.has(c.at));
     if (signature(visible) === want) {
       const map = /* @__PURE__ */ new Map();
       chars.forEach((c, i) => map.set(c.at + ctx.prefix, visible[i].at + ctx.prefix));
@@ -1379,7 +1451,7 @@ function rewriteCodeLine(line, ctx, edit) {
   if (!chars) return null;
   edit(chars);
   joinWhitespace(chars, "ai");
-  const out = serialize(chars, "ai", false, "@".repeat(ctx.atLen));
+  const out = serialize(chars, "ai", false, "@".repeat(ctx.atLen)).text;
   const check = ownersOf(out, ctx, true);
   if (!check || signature(check) !== signature(chars)) return null;
   const map = /* @__PURE__ */ new Map();

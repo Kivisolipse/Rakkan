@@ -1,10 +1,23 @@
+import { ChangeSet, type EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { minimalChange, setOwner, stripMarkers, type Owner } from "../core";
+import { keepOwners, minimalChange, scanInline, setOwner, stripMarkers, type Owner } from "../core";
 import { parseField, pasteWithOwners } from "../cm6/editor";
 
 type Change = { from: number; to: number; insert: string };
 
 const BLANK = /^\s*$/;
+
+/** A human line's `@@` escaped, as the line goes into an AI block: it was plain text there, and would mark an island here. */
+function escapeIslands(line: string): string {
+  let out = "";
+  let at = 0;
+  for (const t of scanInline(line, { ampLen: 2, atLen: 2, prose: true }).tokens) {
+    if (t.type !== "at") continue;
+    out += line.slice(at, t.from) + "\\";
+    at = t.from;
+  }
+  return out + line.slice(at);
+}
 
 /**
  * Mark the selection as AI or human. Whole human paragraphs marked as AI
@@ -36,7 +49,7 @@ export function markSelection(view: EditorView, owner: Owner, signature: string)
       // Turn the paragraphs into a signed block; inline markers inside would show literally, so strip them.
       for (const n of lineNos) {
         const line = doc.line(n);
-        const plain = stripMarkers(r, line.from, line.to).text;
+        const plain = escapeIslands(stripMarkers(r, line.from, line.to).text);
         if (plain !== line.text) changes.push({ from: line.from, to: line.to, insert: plain });
       }
       const before = first.number > 1 && !BLANK.test(doc.line(first.number - 1).text) ? "\n" : "";
@@ -65,19 +78,49 @@ export function markSelection(view: EditorView, owner: Owner, signature: string)
   return skipped;
 }
 
-/** Remove markers from the selection, or from the whole note when nothing is selected. */
+/**
+ * Remove markers from the selection, or from the whole note when nothing is selected. What is selected
+ * takes the owner of its region; the text around it keeps its owner, so no marker is left without its
+ * pair. A block goes whole: a selection that holds one of its lines takes the other too.
+ */
 export function stripSelection(view: EditorView) {
   const { state } = view;
   const r = state.field(parseField);
   const ranges = state.selection.ranges.filter((x) => !x.empty);
-  const targets = ranges.length ? ranges : [{ from: 0, to: state.doc.length }];
-  const changes: Change[] = [];
-  for (const t of targets) {
-    const text = stripMarkers(r, t.from, t.to).text;
-    const ch = minimalChange(state.sliceDoc(t.from, t.to), text);
-    if (ch) changes.push({ from: t.from + ch.from, to: t.from + ch.to, insert: ch.insert });
+  if (!ranges.length) {
+    const ch = minimalChange(state.doc.toString(), stripMarkers(r).text);
+    if (ch) view.dispatch({ changes: ch, userEvent: "input.rakkan.strip" });
+    return;
   }
-  if (changes.length) view.dispatch({ changes, userEvent: "input.rakkan.strip" });
+  const targets = ranges.map((x) => ({ from: x.from, to: x.to }));
+  const holds = (l: number | null) => l !== null && ranges.some((x) => x.from < r.lines[l].to && x.to > r.lines[l].from);
+  for (const b of r.blocks) {
+    if (!holds(b.openLine) && !holds(b.closeLine)) continue;
+    // Up to the line break and the blank line that go with the last line.
+    const l = b.closeLine ?? b.lastLine;
+    targets.push({ from: r.lines[b.openLine].from, to: r.lines[l + 2]?.from ?? r.lines[l + 1]?.from ?? r.lines[l].to });
+  }
+  targets.sort((a, b) => a.from - b.from);
+  const merged: typeof targets = [];
+  for (const t of targets) {
+    const last = merged[merged.length - 1];
+    if (last && t.from <= last.to) last.to = Math.max(last.to, t.to);
+    else merged.push({ ...t });
+  }
+  // From the last range to the first, so each one is still where the parse says.
+  let cur: EditorState = state;
+  let all = ChangeSet.empty(state.doc.length);
+  for (const t of merged.reverse()) {
+    const insert = stripMarkers(r, t.from, t.to).text;
+    if (insert === state.sliceDoc(t.from, t.to)) continue;
+    const change = { from: t.from, to: t.to, insert };
+    const step = ChangeSet.of([change], cur.doc.length);
+    const next = cur.update({ changes: step, filter: false }).state;
+    const fix = ChangeSet.of(keepOwners(cur.field(parseField), next.field(parseField), change).changes, next.doc.length);
+    all = all.compose(step).compose(fix);
+    cur = next.update({ changes: fix, filter: false }).state;
+  }
+  if (!all.empty) view.dispatch({ changes: all, userEvent: "input.rakkan.strip" });
 }
 
 /** Insert an empty signed block at the cursor, with the closing line already in place. */

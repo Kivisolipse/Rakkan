@@ -119,14 +119,16 @@ describe("typing in AI regions", () => {
     expect(show(type(make(BLOCK("AI|")), "@"))).toBe(BLOCK("AI@|"));
   });
 
-  it("wraps links as a whole when typing inside them", () => {
+  it("never splits a wikilink, and never hands the model's part of it to the person", () => {
+    // A marker can't go inside `[[…]]`, and 笔记 is the model's: the typed character goes with the link.
     const s = type(make(BLOCK("见 [[笔记|]] 吧")), "2");
-    expect(show(s)).toBe(BLOCK("见 @@[[笔记2|]]@@ 吧"));
+    expect(show(s)).toBe(BLOCK("见 [[笔记2|]] 吧"));
   });
 
-  it("puts markers outside bold text", () => {
+  it("puts no marker next to a delimiter of bold text", () => {
+    // `**加粗@@字@@**哦` would break the bold (CommonMark flanking), and 加粗 is the model's.
     const s = type(make(BLOCK("这是**加粗|**哦")), "字");
-    expect(show(s)).toBe(BLOCK("这是@@**加粗字|**@@哦"));
+    expect(show(s)).toBe(BLOCK("这是**加粗字|**哦"));
   });
 
   it("wraps text typed over a selection", () => {
@@ -157,6 +159,50 @@ describe("typing in AI regions", () => {
   it("keeps working in a blockquote inside an AI block", () => {
     const s = type(make(BLOCK("> AI|")), "我");
     expect(show(s)).toBe(BLOCK("> AI@@我|@@"));
+  });
+});
+
+describe("typing that completes Markdown syntax next to AI text", () => {
+  it("keeps a link, emphasis or code span the model's when the typed character completes it", () => {
+    expect(show(type(make(BLOCK("AI 写的 [链接](http://x.com|")), ")"))).toBe(BLOCK("AI 写的 [链接](http://x.com)|"));
+    expect(show(type(make(BLOCK("AI 写的 *强调|")), "*"))).toBe(BLOCK("AI 写的 *强调*|"));
+    expect(show(type(make(BLOCK("AI 写的 **强调*|")), "*"))).toBe(BLOCK("AI 写的 **强调**|"));
+    expect(show(type(make(BLOCK("AI 写的 `code|")), "`"))).toBe(BLOCK("AI 写的 `code`|"));
+    expect(show(type(make("人 &&AI *强调|&& 人"), "*"))).toBe("人 &&AI *强调*|&& 人");
+    expect(show(type(make("人 &&AI [链接](http://x.com|&& 人"), ")"))).toBe("人 &&AI [链接](http://x.com)|&& 人");
+  });
+
+  it("does not let a link closed over a marker take the model's words", () => {
+    let s = make("人 &&AI [链接](|&& 人");
+    for (const ch of "url)") s = type(s, ch);
+    // `[链接](&&url)` would make `&&url` the link's address and the model's words the person's.
+    expect(s.doc.toString()).toBe("人 &&AI [链接](url)&& 人");
+    expect(owners(s.doc.toString())).toEqual(["H:人 ", "A:AI [链接](url)", "H: 人"]);
+  });
+
+  it("does not let a code span or an escape typed after a span take its closer", () => {
+    expect(type(make("人 &&AI `code&&|"), "`").doc.toString()).toBe("人 &&AI `code`&&");
+    const s = type(make("人 &&AI 写的|&& 人"), "\\");
+    expect(owners(s.doc.toString())).toEqual(["H:人 ", "A:AI 写的", "H:\\ 人"]);
+  });
+
+  it("makes an island inside link text and in the middle of emphasis", () => {
+    expect(show(type(make(BLOCK("见 [链|接](http://x.com) 吧")), "我"))).toBe(BLOCK("见 [链@@我|@@接](http://x.com) 吧"));
+    expect(show(type(make(BLOCK("见 [链接|](http://x.com) 吧")), "我"))).toBe(BLOCK("见 [链接@@我|@@](http://x.com) 吧"));
+    expect(show(type(make(BLOCK("这是**加|粗字**哦")), "我"))).toBe(BLOCK("这是**加@@我|@@粗字**哦"));
+    expect(show(type(make("人 &&[链接|](u)&& 人"), "我"))).toBe("人 &&[链接&&我|&&](u)&& 人");
+  });
+
+  it("keeps images, code and the edges of emphasis whole", () => {
+    expect(show(type(make(BLOCK("见 ![图|](http://x.com/a.png) 吧")), "我"))).toBe(BLOCK("见 ![图我|](http://x.com/a.png) 吧"));
+    expect(show(type(make(BLOCK("跑 `npm| i` 吧")), "x"))).toBe(BLOCK("跑 `npmx| i` 吧"));
+    expect(show(type(make(BLOCK("这是**|加粗字**哦")), "我"))).toBe(BLOCK("这是**我|加粗字**哦"));
+  });
+
+  it("wraps a whole link the person wrote as theirs", () => {
+    let s = make(BLOCK("AI |"));
+    for (const ch of "[t](u)") s = type(s, ch);
+    expect(owners(s.doc.toString())).toEqual(["A:AI ", "h:[t](u)"]);
   });
 });
 
@@ -313,6 +359,77 @@ describe("Enter inside an island", () => {
   it("leaves Enter alone outside islands", () => {
     expect(show(type(make(BLOCK("AI|")), "\n", "input"))).toBe(BLOCK("AI\n|"));
   });
+
+  it("splits an island in a cited blockquote", () => {
+    const s = type(make("> 引@@我|的@@用\n> [@a]"), "\n> ", "input");
+    expect(show(s)).toBe("> 引@@我@@\n> |@@的@@用\n> [@a]");
+  });
+});
+
+describe("a line break inside an inline span or a quote", () => {
+  const enter = (doc: string, insert = "\n") => show(type(make(doc), insert, "input"));
+
+  it("closes an inline AI span before the break and opens it again after", () => {
+    expect(enter("人 &&AI 写|的&& 人")).toBe("人 &&AI 写&&\n|&&的&& 人");
+    expect(owners(enter("人 &&AI 写|的&& 人").replace("|", ""))).toEqual(["H:人 ", "A:AI 写的", "H: 人"]);
+  });
+
+  it("gives each line the span's [@key]", () => {
+    expect(enter("人 &&AI 写|的&&[@gpt] 人")).toBe("人 &&AI 写&&[@gpt]\n|&&的&&[@gpt] 人");
+  });
+
+  it("opens the span after a list item's leader", () => {
+    expect(enter("- 人 &&AI 写|的&& 人", "\n- ")).toBe("- 人 &&AI 写&&\n- |&&的&& 人");
+  });
+
+  it("moves a span whose content is all on one side of the break", () => {
+    expect(enter("人 &&|AI 写的&& 人")).toBe("人 \n|&&AI 写的&& 人");
+    expect(enter("人 &&AI 写的|&& 人")).toBe("人 &&AI 写的&&\n| 人");
+  });
+
+  it("keeps every owner with an island inside an inline AI span", () => {
+    // The island's words stay the person's; on each line they need no island of their own.
+    expect(enter("人 &&AI @@我|的@@ 写&& 人")).toBe("人 &&AI&& 我\n|的 &&写&& 人");
+  });
+
+  it("replaces a selection inside the span", () => {
+    const s = make("人 &&AI 写的话&& 人");
+    const a = s.doc.toString().indexOf("的");
+    expect(show(type(s, "\n", "input", { from: a, to: a + 1 }))).toBe("人 &&AI 写&&\n|&&话&& 人");
+  });
+
+  it("closes a quote before the break and opens it again after, each line with its [@key]", () => {
+    expect(enter("书上说「纸短|情长」[@a]，好。")).toBe("书上说「纸短」[@a]\n「|情长」[@a]，好。");
+    expect(owners(enter("书上说「纸短|情长」[@a]，好。").replace("|", ""))).toEqual(["H:书上说「", "Q@a:纸短", "H:」「", "Q@a:情长", "H:」，好。"]);
+    expect(enter('他说"less is| more"[@m]。')).toBe('他说"less is"[@m]\n"| more"[@m]。');
+  });
+
+  it("moves a quotation mark when the quote's words are all on one side of the break", () => {
+    expect(enter("书上说「|纸短」[@a]")).toBe("书上说\n「|纸短」[@a]");
+    expect(enter("书上说「纸短|」[@a]，好。")).toBe("书上说「纸短」[@a]\n|，好。");
+  });
+
+  it("closes a model's claim before the break and opens it again after", () => {
+    expect(enter(BLOCK("AI 「纸短|情长」[@k] 尾"))).toBe(BLOCK("AI 「纸短」[@k]\n「|情长」[@k] 尾"));
+    expect(enter("人 &&AI 「纸短|情长」[@k] 尾&& 人")).toBe("人 &&AI 「纸短」[@k]&&\n&&「|情长」[@k] 尾&& 人");
+  });
+
+  it("closes an island inside a quote together with the quote", () => {
+    expect(enter("书上说「纸@@我|写@@短」[@a]，好。")).toBe("书上说「纸@@我@@」[@a]\n「@@|写@@短」[@a]，好。");
+  });
+
+  it("splits a quote a person cited inside an island", () => {
+    const s = enter(BLOCK("AI @@「纸短|情长」[@a]@@")).replace("|", "");
+    expect(s).toBe(BLOCK("AI @@「纸短」[@a]@@\n@@「情长」[@a]@@"));
+    expect(owners(s)).toEqual(["A:AI ", "h:「", "Q@a:纸短", "h:」「", "Q@a:情长", "h:」"]);
+  });
+
+  it("closes the span around pasted lines, which take its owner", () => {
+    const paste = (doc: string, text: string) => type(make(doc), text, "input.paste").doc.toString();
+    expect(paste("人 &&AI 写|的&& 人", "x\ny")).toBe("人 &&AI 写x&&\n&&y的&& 人");
+    expect(paste("人 &&AI 写|的&& 人", "x\n\ny")).toBe("人 &&AI 写x&&\n\n&&y的&& 人");
+    expect(paste("书上说「纸短|情长」[@a]", "x\ny")).toBe("书上说「纸短x」[@a]\n「y情长」[@a]");
+  });
 });
 
 describe("deleting", () => {
@@ -362,6 +479,73 @@ describe("deleting", () => {
   it("joins inline AI spans too", () => {
     const s = make("&&甲&&xy&&乙&&");
     expect(del(s, 5, 7, "delete.selection").doc.toString()).toBe("&&甲乙&&");
+  });
+
+  describe("a range that takes one marker of a pair", () => {
+    /** Delete from the first `from` to the end of the last `to` (or to the end). */
+    const cut = (doc: string, from: string, to?: string) => {
+      const s = make(doc);
+      const a = doc.indexOf(from);
+      const b = to === undefined ? doc.length : doc.lastIndexOf(to) + to.length;
+      return del(s, a, b, "delete.selection").doc.toString();
+    };
+
+    it("closes an inline AI span whose closer went", () => {
+      expect(cut("人 &&AI 写的&& 人", "写")).toBe("人 &&AI&& ");
+      expect(owners(cut("人 &&AI 写的&& 人", "写"))).toEqual(["H:人 ", "A:AI"]);
+    });
+
+    it("opens an inline AI span whose opener went", () => {
+      expect(cut("人 &&AI 写的&& 人", "人 &&A", "人 &&A")).toBe("&&I 写的&& 人");
+    });
+
+    it("keeps the span's [@key]", () => {
+      expect(cut("人 &&AI 写的&&[@gpt] 人", "写")).toBe("人 &&AI&&[@gpt] ");
+    });
+
+    it("closes an island in an AI block", () => {
+      expect(cut(BLOCK("AI @@我写的@@ AI"), "的", "@@ AI")).toBe(BLOCK("AI @@我写@@"));
+      expect(owners(cut(BLOCK("AI @@我写的@@ AI"), "的", "@@ AI"))).toEqual(["A:AI ", "h:我写"]);
+    });
+
+    it("keeps owners when the range spans lines", () => {
+      // The closer of the first span and the opener of the second go; what is left of both is the model's.
+      expect(cut("人 &&AI 一&&\n\n&&AI 二&& 人", " 一", "&&AI")).toBe("人 &&AI 二&& 人");
+      expect(cut("人 &&AI 一&&\n\n人 &&AI 二&& 人", " 一", "人 &&A")).toBe("人 &&AII 二&& 人");
+    });
+
+    it("removes what is left of a marker the range took part of", () => {
+      expect(cut(BLOCK("AI @@人@@ 又"), "@人@@", "@人@@")).toBe(BLOCK("AI  又"));
+      expect(cut("- 列表 &&AI 项 @@人@@ 又&& 尾", "项", "项 @@人@")).toBe("- 列表 &&AI  又&& 尾");
+    });
+
+    it("gives AI text without a key the key of the span it runs into", () => {
+      // `&&AI 写&&&&又一段&&[@gpt]` is no span: the words stay the model's, under one key.
+      expect(cut("人 &&AI 写的&& 人写的 &&又一段&&[@gpt] 尾", "的&&", "人写的 ")).toBe("人 &&AI 写又一段&&[@gpt] 尾");
+    });
+
+    it("closes an island in a cited blockquote", () => {
+      expect(cut("> 引 @@我写@@ 文\n> [@a]", "写", "@@ 文")).toBe("> 引 @@我@@\n> [@a]");
+      expect(owners(cut("> 引 @@我写@@ 文\n> [@a]", "写", "@@ 文"))).toEqual(["Q@a:引 ", "h:我"]);
+    });
+
+    it("keeps an island inside a quote on the line it writes anew", () => {
+      expect(cut("书「他@@我@@说」[@a] 人 &&AI 写的&& 尾", "写")).toBe("书「他@@我@@说」[@a] 人 &&AI&& ");
+    });
+
+    it("leaves markers deleted by themselves deleted", () => {
+      // The person editing the markers by hand.
+      const s = make("人 &&AI&& 人");
+      expect(del(s, 6, 8, "delete.selection").doc.toString()).toBe("人 &&AI 人");
+      expect(del(s, 7, 8).doc.toString()).toBe("人 &&AI& 人");
+      expect(cut("人 &&AI&&[@gpt] 人", "[@gpt]", "[@gpt]")).toBe("人 &&AI&& 人");
+    });
+  });
+
+  it("removes the markers and the [@key] of a span that was emptied", () => {
+    const s = make("人 &&又一段&&[@gpt] 尾");
+    const a = s.doc.toString().indexOf("又");
+    expect(del(s, a, a + 3, "delete.selection").doc.toString()).toBe("人  尾");
   });
 });
 

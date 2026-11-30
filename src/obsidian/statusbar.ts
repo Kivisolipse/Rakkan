@@ -64,7 +64,7 @@ export class DiagnosticsModal extends Modal {
           }
           cm.dispatch({ selection: { anchor: d.from + 1 }, scrollIntoView: true });
           this.close();
-          (this.app as unknown as { commands: { executeCommandById(id: string): boolean } }).commands.executeCommandById("rakkan:clarify-quote");
+          (this.app as unknown as { commands?: { executeCommandById?(id: string): boolean } }).commands?.executeCommandById?.("rakkan:clarify-quote");
         });
       }
       if (d.code === "math-swallow") {

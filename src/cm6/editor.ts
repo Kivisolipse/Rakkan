@@ -10,11 +10,13 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 import {
-  minimalChange,
-  rewriteLine,
+  breakQuotes,
+  keepOwners,
+  keptOf,
   stripMarkers,
   type Attr,
   type InlineSpan,
+  type Kept,
   type Owner,
   type ParseResult,
   type Segment,
@@ -201,20 +203,57 @@ export interface ClipPayload {
   owners: string;
   /** Author key for the AI characters (`[@key]`), when known. */
   key?: string;
+  /** Author keys of the copied characters, as runs over `plain`: `[from, to, key]` (`&&x&&[@key]`). */
+  keys?: Array<[number, number, string]>;
+  /** The `[@key]` of each quote copied whole, and where in `plain` it goes back. */
+  cites?: Array<[number, string]>;
 }
 
-function ownerAt(r: ParseResult, pos: number): Owner {
-  const i = firstSegment(r.segments, pos);
-  const s = r.segments[i];
-  return s && s.from <= pos && s.attr.kind === "ai" ? "ai" : "human";
-}
+const CITE = /^\[@[^\s[\]]+\]$/;
 
-/** The text of `[from, to)` without markers, and who owns each character. */
+/** The text of `[from, to)` without markers, who owns each character, and the quotes' `[@key]`. */
 export function rangePayload(r: ParseResult, from: number, to: number): ClipPayload {
   const st = stripMarkers(r, from, to);
   let owners = "";
-  for (const pos of st.map) owners += ownerAt(r, pos) === "ai" ? "A" : "H";
-  return { plain: st.text, owners };
+  const keys: Array<[number, number, string]> = [];
+  st.map.forEach((pos, i) => {
+    const s = r.segments[firstSegment(r.segments, pos)];
+    const attr = s && s.from <= pos ? s.attr : null;
+    owners += attr?.kind === "ai" ? "A" : "H";
+    const key = attr && keptOf(attr).key;
+    if (!key) return;
+    const last = keys[keys.length - 1];
+    if (last && last[1] === i && last[2] === key) last[1] = i + 1;
+    else keys.push([i, i + 1, key]);
+  });
+  // A quote keeps its source when both its quotation marks are copied, a cited blockquote when its `[@key]` line is.
+  const placeOf = (pos: number) => {
+    let lo = 0;
+    let hi = st.map.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (st.map[mid] < pos) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const cites: Array<[number, string]> = [];
+  const cite = (a: number, b: number) => cites.push([placeOf(a), r.text.slice(a, b)]);
+  const quoteEnds = new Set<number>();
+  for (const q of r.spans) {
+    if (q.type !== "quote") continue;
+    quoteEnds.add(q.to);
+    if (from <= q.from && q.contentTo < to) cite(r.text.indexOf("[@", q.contentTo), q.to);
+  }
+  for (const c of r.claims) {
+    const inline = !r.text.slice(c.from, c.cite.from).includes("\n");
+    if (inline ? from < c.from && c.to < to : from <= c.cite.from && c.cite.to <= to) cite(c.cite.from, c.cite.to);
+  }
+  for (const s of r.segments) {
+    if (s.mark === "cite" && s.attr.kind === "quote" && !quoteEnds.has(s.to) && from <= s.from && s.to <= to) cite(s.from, s.to);
+  }
+  cites.sort((a, b) => a[0] - b[0]);
+  return { plain: st.text, owners, ...(keys.length ? { keys } : {}), ...(cites.length ? { cites } : {}) };
 }
 
 function copyHandler(cfg: RakkanEditorConfig, cut: boolean) {
@@ -223,22 +262,24 @@ function copyHandler(cfg: RakkanEditorConfig, cut: boolean) {
     const ranges = view.state.selection.ranges.filter((rg) => !rg.empty);
     if (!ranges.length) return false;
     const r = view.state.field(parseField);
-    let plain = "";
-    let owners = "";
+    const payload: ClipPayload = { plain: "", owners: "" };
     ranges.forEach((rg, n) => {
       if (n) {
-        plain += "\n";
-        owners += "H";
+        payload.plain += "\n";
+        payload.owners += "H";
       }
       const p = rangePayload(r, rg.from, rg.to);
-      plain += p.plain;
-      owners += p.owners;
+      const at = payload.plain.length;
+      for (const [a, b, key] of p.keys ?? []) (payload.keys ??= []).push([a + at, b + at, key]);
+      for (const [a, c] of p.cites ?? []) (payload.cites ??= []).push([a + at, c]);
+      payload.plain += p.plain;
+      payload.owners += p.owners;
     });
     const raw = ranges.map((rg) => view.state.sliceDoc(rg.from, rg.to)).join("\n");
-    if (plain === raw && !owners.includes("A")) return false;
-    e.clipboardData.setData("text/plain", plain);
-    e.clipboardData.setData(MIME, JSON.stringify({ plain, owners } satisfies ClipPayload));
-    lastCopy = { plain, owners };
+    if (payload.plain === raw && !payload.owners.includes("A")) return false;
+    e.clipboardData.setData("text/plain", payload.plain);
+    e.clipboardData.setData(MIME, JSON.stringify(payload));
+    lastCopy = payload;
     e.preventDefault();
     if (cut) view.dispatch(view.state.replaceSelection(""), { userEvent: "delete.cut", scrollIntoView: true });
     return true;
@@ -248,40 +289,41 @@ function copyHandler(cfg: RakkanEditorConfig, cut: boolean) {
 /** iOS may drop custom clipboard formats; remember the last copy in memory. */
 let lastCopy: ClipPayload | null = null;
 
-/** Insert `plain` at the selection and re-mark it according to `owners`, in one undo step. */
+/**
+ * Insert `plain` at the selection and re-mark it according to `owners`, in one undo step. The characters
+ * around it keep their owners, on every line the paste touches, and a quote copied whole gets its
+ * `[@key]` back. A line that can't be marked (code, a cited blockquote) is pasted as plain text.
+ */
 export function pasteWithOwners(view: EditorView, payload: ClipPayload) {
   const { state } = view;
   const sel = state.selection.main;
-  const insert = ChangeSet.of({ from: sel.from, to: sel.to, insert: payload.plain }, state.doc.length);
-  const mid = state.update({ changes: insert }).state;
-  const r = mid.field(parseField);
-  const start = sel.from;
-  const end = start + payload.plain.length;
-  const changes: Array<{ from: number; to: number; insert: string }> = [];
-  const firstLine = mid.doc.lineAt(start).number;
-  const lastLine = mid.doc.lineAt(end).number;
-  for (let n = firstLine; n <= lastLine; n++) {
-    const line = mid.doc.line(n);
-    const ctx = r.lineContexts[n - 1];
-    const next = rewriteLine(line.text, ctx, (chars) => {
-      for (const c of chars) {
-        const pos = line.from + ctx.prefix + c.at;
-        if (pos < start || pos >= end) continue;
-        c.owner = payload.owners[pos - start] === "A" ? "ai" : "human";
-        // Text an AI edited can say which model did it: `&&x&&[@key]`.
-        if (c.owner === "ai" && payload.key) c.key = payload.key;
-        else delete c.key;
-      }
-    });
-    if (next === null) continue;
-    const ch = minimalChange(line.text, next);
-    if (ch) changes.push({ from: line.from + ch.from, to: line.from + ch.to, insert: ch.insert });
+  const r = state.field(parseField);
+  const { plain } = payload;
+  const keyAt = new Array<string | undefined>(plain.length);
+  for (const [a, b, key] of payload.keys ?? []) for (let i = Math.max(a, 0); i < Math.min(b, plain.length); i++) keyAt[i] = key;
+  const cites = (payload.cites ?? []).filter(([at, c]) => at >= 0 && at <= plain.length && CITE.test(c)).sort((a, b) => a[0] - b[0]);
+  let insert = "";
+  const owners: Array<Kept | undefined> = [];
+  let next = 0;
+  for (let i = 0; i <= plain.length; i++) {
+    for (; next < cites.length && cites[next][0] === i; next++) {
+      insert += cites[next][1];
+      for (let k = 0; k < cites[next][1].length; k++) owners.push(undefined);
+    }
+    if (i === plain.length) break;
+    insert += plain[i];
+    const owner: Owner = payload.owners[i] === "A" ? "ai" : "human";
+    // Text an AI edited can say which model did it: `&&x&&[@key]`.
+    const key = keyAt[i] ?? (owner === "ai" ? payload.key : undefined);
+    owners.push(key ? { owner, key } : { owner });
   }
-  const rewrite = ChangeSet.of(changes, mid.doc.length);
-  const all = insert.compose(rewrite);
-  // `end` is a position in the intermediate document.
-  const cursor = rewrite.mapPos(end, 1);
-  view.dispatch({ changes: all, selection: { anchor: cursor }, userEvent: "input.paste", scrollIntoView: true });
+  const { change, owners: own } = breakQuotes(r, { from: sel.from, to: sel.to, insert }, owners);
+  const first = ChangeSet.of([change], state.doc.length);
+  const mid = state.update({ changes: first, filter: false }).state;
+  const rewrite = ChangeSet.of(keepOwners(r, mid.field(parseField), change, (i) => own[i]).changes, mid.doc.length);
+  // The end of the paste is a position in the intermediate document.
+  const cursor = rewrite.mapPos(change.from + change.insert.length, 1);
+  view.dispatch({ changes: first.compose(rewrite), selection: { anchor: cursor }, userEvent: "input.paste", scrollIntoView: true });
 }
 
 function pasteHandler(e: ClipboardEvent, view: EditorView) {

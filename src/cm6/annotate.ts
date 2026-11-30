@@ -6,10 +6,13 @@
 // - IME composition must not be touched while it runs. Composed text is
 //   remembered as a pending range and wrapped after a pause, as a separate
 //   change that is kept out of the undo history.
-// - Enter inside an island closes it before the line break and reopens it
-//   after (islands never span lines).
-// - Deleting the last character of an island removes its markers; deleting
-//   the text between two islands of the same kind joins them.
+// - A line break typed inside an island, an inline AI span or a quote, or
+//   pasted inside one, closes it before the break and opens it again after
+//   (inline markers never span lines).
+// - Deleting the last character of a span removes its markers; deleting
+//   the text between two islands of the same kind joins them. Text deleted
+//   with one marker of a pair, or with part of one, has the line's markers
+//   written anew; markers deleted by themselves stay deleted.
 //
 // Only depends on @codemirror/state.
 
@@ -26,11 +29,18 @@ import {
   type TransactionSpec,
 } from "@codemirror/state";
 import {
+  breakQuotes,
   diffChanges,
+  keepOwners,
+  keptOf,
+  mayHaveMarkers,
   parse,
+  parseLine,
   rewriteCodeLine,
   rewriteLineDetailed,
+  type Attr,
   type InlineSpan,
+  type Kept,
   type LineContext,
   type ParseResult,
   type TextChange,
@@ -179,15 +189,20 @@ export function wrapRanges(
   // Rewrite only `[from, to)` of the line, as if it were a line of its own.
   const inner = (from: number, to: number, sub: LineContext): TextChange[] | null => {
     const text = lineText.slice(from, to);
-    const res = rewriteLineDetailed(text, sub, (chars) => {
-      for (const c of chars) {
-        const at = c.at + from;
-        if (ranges.some((x) => at >= x.from && at < x.to)) {
-          c.owner = "human";
-          delete c.key;
+    const res = rewriteLineDetailed(
+      text,
+      sub,
+      (chars) => {
+        for (const c of chars) {
+          const at = c.at + from;
+          if (ranges.some((x) => at >= x.from && at < x.to)) {
+            c.owner = "human";
+            delete c.key;
+          }
         }
-      }
-    });
+      },
+      { person: true },
+    );
     if (!res) return null;
     return diffChanges(text, res.text).map((e) => ({ from: e.from + from, to: e.to + from, insert: e.insert }));
   };
@@ -216,15 +231,20 @@ export function wrapRanges(
     return res ? diffChanges(lineText, res.text) : null;
   }
 
-  const res = rewriteLineDetailed(lineText, ctx, (chars) => {
-    for (const c of chars) {
-      const at = c.at + ctx.prefix;
-      if (ranges.some((x) => at >= x.from && at < x.to)) {
-        c.owner = "human";
-        delete c.key;
+  const res = rewriteLineDetailed(
+    lineText,
+    ctx,
+    (chars) => {
+      for (const c of chars) {
+        const at = c.at + ctx.prefix;
+        if (ranges.some((x) => at >= x.from && at < x.to)) {
+          c.owner = "human";
+          delete c.key;
+        }
       }
-    }
-  });
+    },
+    { person: true },
+  );
   if (!res) return null;
   return diffChanges(lineText, res.text);
 }
@@ -360,23 +380,28 @@ const overlaps = (changes: ChangeSet, a: number, b: number): boolean => {
   return hit;
 };
 
-/** Enter inside an island: close it before the line break and reopen it after. */
-function splitIsland(tr: Transaction, r: ParseResult): TransactionSpec | null {
-  let only: { from: number; to: number; text: string } | null = null;
-  let count = 0;
+/** The one change a transaction makes (old document coordinates), or null when it makes several. */
+function onlyChange(tr: Transaction): { from: number; to: number; text: string } | null {
+  const all: Array<{ from: number; to: number; text: string }> = [];
   tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
-    count++;
-    only = { from: fromA, to: toA, text: inserted.toString() };
+    all.push({ from: fromA, to: toA, text: inserted.toString() });
   });
-  if (count !== 1 || !only) return null;
-  const { from, to, text } = only as { from: number; to: number; text: string };
+  return all.length === 1 ? all[0] : null;
+}
+
+/** Enter inside an island that no other span holds: close it before the line break and reopen it after. */
+function splitIsland(tr: Transaction, r: ParseResult): TransactionSpec | null {
+  const only = onlyChange(tr);
+  if (!only) return null;
+  const { from, to, text } = only;
   if (from !== to || !text.includes("\n")) return null;
 
   const idx = tr.startState.doc.lineAt(from).number - 1;
   const ctx = r.lineContexts[idx];
   if (!ctx || (ctx.mode !== "prose" && ctx.mode !== "code")) return null;
-  const span = innermost(spansOnLine(r, idx), from);
-  if (!span || !isIsland(span) || span.attr.key || !plainSpan(span)) return null;
+  const spans = spansOnLine(r, idx).filter((s) => from >= s.contentFrom && from <= s.contentTo);
+  const span = innermost(spans, from);
+  if (!span || spans.length > 1 || !isIsland(span) || span.attr.key || !plainSpan(span)) return null;
 
   const doc = tr.startState.doc;
   const mark = "@".repeat(span.contentFrom - span.from);
@@ -394,6 +419,89 @@ function splitIsland(tr: Transaction, r: ParseResult): TransactionSpec | null {
   };
 }
 
+/**
+ * A line break typed or pasted inside inline spans, a quote or a claim on a prose line: each line keeps its own
+ * markers, `[@key]` and quotation marks, with every character the owner it had. Typed text is the
+ * person's; pasted text takes the owner of the span it lands in, as it does on one line.
+ */
+function breakSpans(tr: Transaction, r: ParseResult, typed: boolean): TransactionSpec | null {
+  const only = onlyChange(tr);
+  if (!only || !only.text.includes("\n") || hasMarkerChar(only.text)) return null;
+  const doc = tr.startState.doc;
+  const line = doc.lineAt(only.from);
+  if (doc.lineAt(only.to).number !== line.number) return null;
+  const idx = line.number - 1;
+  const ctx = r.lineContexts[idx];
+  if (!ctx || ctx.mode !== "prose" || only.from < line.from + ctx.prefix) return null;
+  const around = spansOnLine(r, idx).filter((s) => s.contentFrom <= only.from && only.to <= s.contentTo);
+  const inClaim = r.claims.some((c) => c.cite.from === c.to + 1 && c.from <= only.from && only.to <= c.to);
+  if (!around.length && !inClaim) return null;
+  const owner: Kept = typed ? { owner: "human" } : around.length ? keptOf(innermost(around, only.from)!.attr) : (ownerAt(r, only.from) ?? { owner: "ai" });
+  const owners = Array.from({ length: only.text.length }, () => owner);
+  const { change, owners: own } = breakQuotes(r, { from: only.from, to: only.to, insert: only.text }, owners);
+  const first = ChangeSet.of([change], doc.length);
+  const rest = ChangeSet.of(keepOwners(r, parse(first.apply(doc).toString()), change, (i) => own[i]).changes, first.newLength);
+  return {
+    changes: first.compose(rest),
+    selection: EditorSelection.cursor(rest.mapPos(change.from + change.insert.length, -1)),
+    annotations: carry(tr),
+    effects: tr.effects,
+    scrollIntoView: tr.scrollIntoView,
+  };
+}
+
+/** Segments that overlap `[from, to)`, in order. */
+function* segmentsIn(r: ParseResult, from: number, to: number) {
+  let lo = 0;
+  let hi = r.segments.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (r.segments[mid].to <= from) lo = mid + 1;
+    else hi = mid;
+  }
+  for (let i = lo; i < r.segments.length && r.segments[i].from < to; i++) yield r.segments[i];
+}
+
+/** Whether `[from, to)` holds inline markers and their `[@key]` and nothing else. */
+function onlyMarks(r: ParseResult, from: number, to: number): boolean {
+  let at = from;
+  for (const s of segmentsIn(r, from, to)) {
+    if (s.from > at || s.role !== "mark" || (s.mark !== "open" && s.mark !== "close" && s.mark !== "cite")) return false;
+    at = s.to;
+  }
+  return at >= to;
+}
+
+/**
+ * Whether line `idx`, as typed (`now`), still gives every character the typing kept the owner it had.
+ * Typing can close a link or a code span over a marker, or escape one, and so take others' words.
+ */
+function othersKept(r: ParseResult, idx: number, fromA: number, toA: number, typed: string, now: string): boolean {
+  const ctx = r.lineContexts[idx];
+  const line = r.lines[idx];
+  if (ctx.mode !== "prose" || !mayHaveMarkers(r.text.slice(line.from, line.to))) return true;
+  const tag = (ch: string, a: Attr) => (/\s/.test(ch) ? ch : ch + a.kind + (a.key && (a.explicit || a.kind === "quote") ? "@" + a.key : ""));
+  const head: string[] = [];
+  const tail: string[] = [];
+  for (const s of segmentsIn(r, line.from, line.to)) {
+    if (s.role !== "text") continue;
+    for (let k = s.from; k < s.to; k++) {
+      if (k < fromA) head.push(tag(r.text[k], s.attr));
+      else if (k >= toA) tail.push(tag(r.text[k], s.attr));
+    }
+  }
+  const got: string[] = [];
+  const res = parseLine(now.slice(ctx.prefix), { base: ctx.base, pair: ctx.pair, mode: "prose", ampLen: 2, atLen: 2, inComment: ctx.inComment });
+  for (const s of res.segments) {
+    if (s.role === "text") for (let k = s.from; k < s.to; k++) got.push(tag(now[ctx.prefix + k], s.attr));
+  }
+  if (got.length !== head.length + typed.length + tail.length) return false;
+  if (head.some((c, i) => got[i] !== c)) return false;
+  if (tail.some((c, i) => got[got.length - tail.length + i] !== c)) return false;
+  for (let i = 0; i < typed.length; i++) if (got[head.length + i][0] !== typed[i]) return false;
+  return true;
+}
+
 /** Wrap typed text and tidy islands after a deletion. Returns extra changes (new document coordinates). */
 function extrasFor(tr: Transaction, r: ParseResult, typing: boolean): TextChange[] {
   const extras: TextChange[] = [];
@@ -402,19 +510,30 @@ function extrasFor(tr: Transaction, r: ParseResult, typing: boolean): TextChange
   const usedLines = new Set<number>();
 
   if (typing) {
+    const single = onlyChange(tr) !== null;
     tr.changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
       const text = inserted.toString();
       if (!text || text.includes("\n") || !text.trim()) return;
       const lineA = oldDoc.lineAt(fromA);
       if (oldDoc.lineAt(toA).number !== lineA.number) return;
       const idx = lineA.number - 1;
-      const zone = usedLines.has(idx) ? null : zoneAt(r, idx, fromA);
-      if (!zone) return;
+      if (usedLines.has(idx)) return;
+      const zone = zoneAt(r, idx, fromA);
       // Typed marker characters are the user writing markers by hand. In code only the human marker is one.
-      const isCode = zone.kind === "code" || zone.kind === "codeDeclare";
+      const isCode = zone?.kind === "code" || zone?.kind === "codeDeclare";
       if (isCode ? text.includes("@") : hasMarkerChar(text)) return;
-      usedLines.add(idx);
       const lineB = newDoc.lineAt(fromB);
+      if (single && !isCode && !othersKept(r, idx, fromA, toA, text, lineB.text)) {
+        // Every character keeps the owner it had, and the typed text is the person's where it can be.
+        const kept = keepOwners(r, parse(newDoc.toString()), { from: fromA, to: toA, insert: text }, () => ({ owner: "human" }), { person: true });
+        if (!kept.failed.length) {
+          usedLines.add(idx);
+          extras.push(...kept.changes);
+          return;
+        }
+      }
+      if (!zone) return;
+      usedLines.add(idx);
       const delta = toB - fromB - (toA - fromA);
       const edits = wrapRanges(r, idx, lineB.text, [{ from: fromB - lineB.from, to: toB - lineB.from }], zone, delta);
       if (!edits) return;
@@ -448,14 +567,14 @@ function extrasFor(tr: Transaction, r: ParseResult, typing: boolean): TextChange
   const plain = plainSpan;
   const markerChar = (s: InlineSpan) => (s.attr.kind === "ai" ? "&" : "@");
 
-  // Islands whose content is gone, with both markers still there.
+  // Spans whose content is gone, with both markers still there: they go too, with any `[@key]`.
   for (const s of spans) {
-    if (!plain(s) || s.contentTo <= s.contentFrom) continue;
+    const cited = s.type === "marker" && s.contentFrom - s.from >= 2 && s.to - s.contentTo > s.contentFrom - s.from;
+    if (!(plain(s) || cited) || s.contentTo <= s.contentFrom) continue;
     if (overlaps(tr.changes, s.from, s.contentFrom) || overlaps(tr.changes, s.contentTo, s.to)) continue;
     const cf = tr.changes.mapPos(s.contentFrom, 1);
     if (cf !== tr.changes.mapPos(s.contentTo, -1)) continue;
-    const len = s.contentFrom - s.from;
-    extras.push({ from: cf - len, to: cf + len, insert: "" });
+    extras.push({ from: cf - (s.contentFrom - s.from), to: cf + (s.to - s.contentTo), insert: "" });
     handled.add(s);
   }
 
@@ -508,6 +627,26 @@ function extrasFor(tr: Transaction, r: ParseResult, typing: boolean): TextChange
     extras.push({ from: p, to: p + 2 * len, insert: "" });
     handled.add(a);
     handled.add(b);
+  }
+
+  // Text went with one marker of a pair, or with part of a marker: the line is written anew, every
+  // character keeping its owner, so no marker is left without its pair. Markers deleted by themselves
+  // are the person editing them by hand.
+  const only = onlyChange(tr);
+  const whole = (a: number, b: number) => !!only && only.from <= a && b <= only.to;
+  const orphan = spans.some((s) => {
+    if (s.type !== "marker" || r.lineContexts[spanLine.get(s)!]?.mode !== "prose") return false;
+    const open = overlaps(tr.changes, s.from, s.contentFrom);
+    const close = overlaps(tr.changes, s.contentTo, s.to);
+    return open !== close || (open && !whole(s.from, s.contentFrom)) || (close && !whole(s.contentTo, s.to));
+  });
+  if (only && orphan && !onlyMarks(r, only.from, only.to)) {
+    const kept = keepOwners(r, parse(newDoc.toString()), { from: only.from, to: only.to, insert: only.text });
+    if (!kept.failed.length) {
+      const from = newDoc.lineAt(only.from).from;
+      const to = newDoc.lineAt(only.from + only.text.length).to;
+      return [...kept.changes, ...extras.filter((e) => e.to < from || e.from > to)];
+    }
   }
   return extras;
 }
@@ -772,6 +911,10 @@ export function annotateFilter(cfg: AnnotateConfig): Extension {
     if (typing) {
       const split = splitIsland(tr, r);
       if (split) return split;
+    }
+    if (typing || pasting) {
+      const broken = breakSpans(tr, r, typing);
+      if (broken) return broken;
     }
 
     const extras = moving ? relocateExtras(tr, r) : pasting ? bumpExtras(tr, r) : extrasFor(tr, r, typing);
