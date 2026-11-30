@@ -2,7 +2,7 @@
 // source (getSectionInfo); inline markers are found in the rendered text, with
 // code and math elements standing in as single placeholder characters.
 
-import type { MarkdownPostProcessorContext } from "obsidian";
+import { MarkdownRenderChild, type MarkdownPostProcessorContext } from "obsidian";
 import { Parser, fenceLines, parseLine, scanInline, type Attr, type LineContext, type ParseResult } from "../core";
 import { styleVars } from "../cm6/colors";
 import { resolve, type Resolved, type StyleSettings } from "../cm6/resolve";
@@ -180,6 +180,14 @@ function wrapCuts(codeEl: Element, nodes: Text[], cuts: Cut[]) {
   }
 }
 
+/** Observers that keep code islands in place; the plugin stops those still running when it unloads. */
+const codeObservers = new Set<MutationObserver>();
+
+export function stopCodeObservers() {
+  for (const o of codeObservers) o.disconnect();
+  codeObservers.clear();
+}
+
 /**
  * Rendered code shows its source, markers included. Take the declared markers
  * out of the text and, in an AI block (`block`), colour what they enclose.
@@ -187,7 +195,7 @@ function wrapCuts(codeEl: Element, nodes: Text[], cuts: Cut[]) {
  * language has loaded), replacing the element's classes and children, so watch
  * the element and redo it when that happens.
  */
-function renderCodeIslands(pre: HTMLElement, doc: ParseResult, fenceLine: number, block: Resolved | null) {
+function renderCodeIslands(pre: HTMLElement, doc: ParseResult, fenceLine: number, block: Resolved | null, ctx: MarkdownPostProcessorContext) {
   const codeEl = pre.querySelector("code");
   if (!codeEl) return;
   const lines = fenceLines(doc, fenceLine);
@@ -235,14 +243,23 @@ function renderCodeIslands(pre: HTMLElement, doc: ParseResult, fenceLine: number
     else if (joined.startsWith(plain) && !codeEl.querySelector(".rk-code-island")) wrapCuts(codeEl, nodes, plainCuts);
   };
 
+  apply();
+  // Without a section to outlive (an export renders once), there is nothing to keep in place.
+  if (typeof ctx.addChild !== "function") return;
   const observer = new MutationObserver(() => {
     observer.disconnect();
     apply();
     watch();
   });
   const watch = () => observer.observe(codeEl, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
-  apply();
   watch();
+  codeObservers.add(observer);
+  const child = new MarkdownRenderChild(codeEl);
+  child.register(() => {
+    observer.disconnect();
+    codeObservers.delete(observer);
+  });
+  ctx.addChild(child);
 }
 
 export function processSection(el: HTMLElement, ctx: MarkdownPostProcessorContext, deps: ReadingDeps) {
@@ -295,7 +312,7 @@ export function processSection(el: HTMLElement, ctx: MarkdownPostProcessorContex
       pre.setCssProps(styleVars(blockRes.style));
     });
   }
-  if (codePre && doc) renderCodeIslands(codePre, doc, fenceLine, blockRes);
+  if (codePre && doc) renderCodeIslands(codePre, doc, fenceLine, blockRes, ctx);
 
   // A formula inside an AI block is the AI's, apart from the islands it declares.
   const mathEl = el.querySelector<HTMLElement>(".math.math-block");

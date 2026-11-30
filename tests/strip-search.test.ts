@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dropMarkerRuns, excerpt, findPlain, looseQuery, looseRegex, looseRegexSource, parse, stripMarkers } from "../src/core";
+import { dropMarkerRuns, excerpt, findPlain, looseQuery, looseRegex, looseRegexSource, parse, replaceKeepingOwners, stripMarkers } from "../src/core";
 
 describe("stripMarkers", () => {
   it("removes inline markers and cites but keeps other syntax", () => {
@@ -61,6 +61,32 @@ describe("looseRegex", () => {
     looseRegex("ab").test("a" + "[@x]".repeat(25000) + "c");
     looseRegex("ab").test("a" + "[@".repeat(50000) + "c");
     expect(Date.now() - t0).toBeLessThan(500);
+  });
+});
+
+describe("replaceKeepingOwners", () => {
+  const replace = (doc: string, n: number, query: string, text: string) => {
+    const line = doc.split("\n")[n];
+    const ranges = Array.from(line.matchAll(looseRegex(query)), (m) => ({ from: m.index, to: m.index + m[0].length }));
+    return replaceKeepingOwners(line, parse(doc).lineContexts[n], ranges, text);
+  };
+
+  it("keeps the markers of a match that crosses them paired", () => {
+    expect(replace("&&模型写的&&[@gpt]和人写的", 0, "的和", "Z")).toBe("&&模型写&&[@gpt]Z人写的");
+    expect(replace("价格&&从三&&[@claude]涨到五", 0, "从三涨", "Y")).toBe("价格Y到五");
+  });
+
+  it("gives the typed text to the human, inside an AI block too", () => {
+    expect(replace("&& Claude\n\nAI @@人写@@ 的话\n\n&&", 2, "写 的", "W")).toBe("AI @@人W@@话");
+    expect(replace("&& Claude\n\nAI 的话 AI 的话\n\n&&", 2, "的话", "V")).toBe("AI @@V@@ AI @@V@@");
+  });
+
+  it("replaces every match on the line at once", () => {
+    expect(replace("a&&b&&[@x]c a&&b&&[@x]c", 0, "abc", "Q")).toBe("Q Q");
+  });
+
+  it("declines lines whose markers it cannot rewrite", () => {
+    expect(replace("「引的话」[@a]", 0, "引的", "X")).toBeNull();
   });
 });
 

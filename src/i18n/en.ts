@@ -41,6 +41,7 @@ export const en: Record<string, string> = {
   "写作显示": "Writing display",
   "搜索（忽略格式）": "Search (ignore formatting)",
   "在当前笔记中查找（忽略格式）": "Find in current note (ignore formatting)",
+  "{n} 处匹配跨过无法改写的标记，未替换": "{n} matches cross markers that cannot be rewritten and were not replaced",
   "查看提醒": "Show warnings",
   "移除选区的标记": "Remove markers in selection",
 
@@ -83,6 +84,7 @@ export const en: Record<string, string> = {
   "{n} 处参考已转为引用": "{n} reference ranges became quotes",
   "{names} 的文字已转为引用": "Text by {names} became quotes",
   "另有 {n} 个字的参考无法转为引用（其中已含引号），保留为普通文字": "{n} more characters of references could not become quotes (they already contain quote marks) and stay plain text",
+  "{n} 个 AI 写的字在代码或引用中，无法加标记，按人写计": "{n} AI-written characters in code or quotes cannot be marked and count as human-written",
   "，": ", ",
   "、": ", ",
   "：": ": ",

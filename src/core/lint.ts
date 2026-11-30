@@ -76,7 +76,8 @@ export function lint(r: ParseResult, authors: Record<string, Author> = {}, extra
       // No closer on this line, or the scanner would have skipped it: look for one further on.
       let close = -1;
       for (let j = i + 1; j < r.lines.length && !ends(j); j++) {
-        if (new RegExp(`(?<!\`)\`{${m[0].length}}(?!\`)`).test(content(j))) {
+        // No lookbehind: iOS before 16.4 cannot compile one.
+        if (new RegExp(`(?:^|[^\`])\`{${m[0].length}}(?!\`)`).test(content(j))) {
           close = j;
           break;
         }

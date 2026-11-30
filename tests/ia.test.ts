@@ -102,6 +102,19 @@ describe("fromIA", () => {
     expect(stripMarkers(parse(out.text)).text).toBe(text + "\n");
     expect(parse(out.text).stats.ai).toBe(5);
   });
+
+  it("counts AI text that code cannot carry markers for", () => {
+    const text = "人写的：\n\n```\nai();\n```";
+    const out = fromIA(BLOCK(text, "@Human: 0,6", "&Claude: 6,13"))!;
+    expect(out.unmarked).toBe(5);
+    expect(fromIA(BLOCK("甲乙丙", "&AI: 1,1"))!.unmarked).toBe(0);
+  });
+
+  it("writes the definitions with the note's own line ending", () => {
+    const text = "人写的。\r\nAI 写的。";
+    const out = fromIA(BLOCK(text, "@Human: 0,6", "&Claude: 6,6").replace(/\n/g, "\r\n").replace(/\r\r\n/g, "\r\n"))!;
+    expect(out.text.replace(/\r\n/g, "")).not.toContain("\n");
+  });
 });
 
 describe("toIA", () => {

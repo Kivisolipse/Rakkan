@@ -25,17 +25,20 @@ const archivePath = () => normalizePath(ARCHIVE_PATH);
 
 /** The archive, null when there is none, or "unreadable". */
 async function readArchive(app: App): Promise<Archive | null | "unreadable"> {
-  const path = archivePath();
-  if (!(await app.vault.adapter.exists(path))) return null;
-  return parseArchive(await app.vault.adapter.read(path)) ?? "unreadable";
+  const file = app.vault.getFileByPath(archivePath());
+  if (!file) return null;
+  return parseArchive(await app.vault.read(file)) ?? "unreadable";
 }
 
 /** Write the archive and read it back; false when what is on disk is not what was meant. */
 async function writeArchive(app: App, archive: Archive): Promise<boolean> {
   const path = archivePath();
   try {
-    await app.vault.adapter.write(path, serializeArchive(archive));
-    const back = parseArchive(await app.vault.adapter.read(path));
+    const data = serializeArchive(archive);
+    const existing = app.vault.getFileByPath(path);
+    const file = existing ?? (await app.vault.create(path, data));
+    if (existing) await app.vault.modify(file, data);
+    const back = parseArchive(await app.vault.read(file));
     return back?.notes.length === archive.notes.length;
   } catch {
     return false;
@@ -360,7 +363,11 @@ export class RestoreArchiveModal extends Modal {
     this.archive.notes = this.archive.notes.filter((e) => !restored.has(e));
     let kept = true;
     if (this.archive.notes.length) kept = await writeArchive(this.app, this.archive);
-    else await this.app.vault.adapter.remove(archivePath()).catch(() => (kept = false));
+    else {
+      // The user's choice of trash applies: the system's, the vault's .trash, or none.
+      const file = this.app.vault.getFileByPath(archivePath());
+      if (file) await this.app.fileManager.trashFile(file).catch(() => (kept = false));
+    }
     this.close();
     const left = this.archive.notes.length;
     const parts = [t("已恢复 {n} 篇笔记的标记", { n: restored.size })];

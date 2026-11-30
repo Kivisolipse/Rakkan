@@ -1,4 +1,6 @@
+import { rewriteLineDetailed, writeLine, type Char, type Owner } from "./rewrite";
 import type { Stripped } from "./strip";
+import type { LineContext } from "./types";
 
 /**
  * What may sit between two letters in the source: marker and formatting
@@ -51,6 +53,29 @@ export interface PlainHit {
 /** Where `query` occurs in the note with its markers removed, mapped back to the source. */
 export function findPlain(p: Stripped, query: string, limit = 1000): PlainHit[] {
   return findLoose(p.text, query, limit).map(({ from, to }) => ({ from: p.map[from], to: p.map[to - 1] + 1, plainFrom: from, plainTo: to }));
+}
+
+/**
+ * `line` with each range (line offsets, in order, not overlapping) replaced by
+ * `text`, which the user typed and so owns. The markers are written anew, so
+ * every other character keeps its owner and none is left unpaired. Null when
+ * the line's markers cannot be rewritten (code, quotes, claims).
+ */
+export function replaceKeepingOwners(line: string, ctx: LineContext, ranges: ReadonlyArray<{ from: number; to: number }>, text: string): string | null {
+  const got: { chars?: Char[] } = {};
+  rewriteLineDetailed(line, ctx, (chars) => (got.chars = chars.map((c) => ({ ...c }))));
+  const chars = got.chars;
+  if (!chars || chars.some((c) => c.fixed)) return null;
+  const typed = Array.from(text, (ch): { ch: string; owner: Owner } => ({ ch, owner: "human" }));
+  const out: Array<{ ch: string; owner: Owner; key?: string }> = [];
+  let i = 0;
+  for (const r of ranges) {
+    while (i < chars.length && chars[i].at < r.from - ctx.prefix) out.push(chars[i++]);
+    while (i < chars.length && chars[i].at < r.to - ctx.prefix) i++;
+    out.push(...typed);
+  }
+  while (i < chars.length) out.push(chars[i++]);
+  return writeLine(line.slice(0, ctx.prefix), out, ctx);
 }
 
 /** The line of `text` holding [from, to), cut to `before` / `after` characters around it. */

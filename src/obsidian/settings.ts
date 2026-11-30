@@ -1,5 +1,5 @@
 import { DEFAULT_PDF, type PdfOptions } from "./pdf";
-import { App, getLanguage, PluginSettingTab, requireApiVersion, Setting } from "obsidian";
+import { App, getLanguage, normalizePath, PluginSettingTab, requireApiVersion, Setting } from "obsidian";
 import { BUILTIN_FAMILIES, type ExtraPrefix } from "../core";
 import { STYLES, type StyleName, type StyleSettings } from "../cm6/resolve";
 import type RakkanPlugin from "../main";
@@ -448,7 +448,7 @@ export class RakkanSettingTab extends PluginSettingTab {
             r
               .addText((t) =>
                 t.setValue(s.bookPath).onChange(async (v) => {
-                  s.bookPath = v.trim() || DEFAULT_SETTINGS.bookPath;
+                  s.bookPath = normalizePath(v.trim() || DEFAULT_SETTINGS.bookPath);
                   await save();
                   await this.plugin.reloadBook();
                 }),

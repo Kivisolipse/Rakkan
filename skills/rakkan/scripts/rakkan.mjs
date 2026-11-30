@@ -1685,7 +1685,7 @@ function lint(r, authors = {}, extra = []) {
       if (scan.skips.some((k) => at >= k.from && at < k.to) || text[at - 1] === "\\") continue;
       let close = -1;
       for (let j = i + 1; j < r.lines.length && !ends(j); j++) {
-        if (new RegExp(`(?<!\`)\`{${m[0].length}}(?!\`)`).test(content(j))) {
+        if (new RegExp(`(?:^|[^\`])\`{${m[0].length}}(?!\`)`).test(content(j))) {
           close = j;
           break;
         }
@@ -2025,6 +2025,7 @@ var en = {
   "\u5199\u4F5C\u663E\u793A": "Writing display",
   "\u641C\u7D22\uFF08\u5FFD\u7565\u683C\u5F0F\uFF09": "Search (ignore formatting)",
   "\u5728\u5F53\u524D\u7B14\u8BB0\u4E2D\u67E5\u627E\uFF08\u5FFD\u7565\u683C\u5F0F\uFF09": "Find in current note (ignore formatting)",
+  "{n} \u5904\u5339\u914D\u8DE8\u8FC7\u65E0\u6CD5\u6539\u5199\u7684\u6807\u8BB0\uFF0C\u672A\u66FF\u6362": "{n} matches cross markers that cannot be rewritten and were not replaced",
   "\u67E5\u770B\u63D0\u9192": "Show warnings",
   "\u79FB\u9664\u9009\u533A\u7684\u6807\u8BB0": "Remove markers in selection",
   // notices
@@ -2064,6 +2065,7 @@ var en = {
   "{n} \u5904\u53C2\u8003\u5DF2\u8F6C\u4E3A\u5F15\u7528": "{n} reference ranges became quotes",
   "{names} \u7684\u6587\u5B57\u5DF2\u8F6C\u4E3A\u5F15\u7528": "Text by {names} became quotes",
   "\u53E6\u6709 {n} \u4E2A\u5B57\u7684\u53C2\u8003\u65E0\u6CD5\u8F6C\u4E3A\u5F15\u7528\uFF08\u5176\u4E2D\u5DF2\u542B\u5F15\u53F7\uFF09\uFF0C\u4FDD\u7559\u4E3A\u666E\u901A\u6587\u5B57": "{n} more characters of references could not become quotes (they already contain quote marks) and stay plain text",
+  "{n} \u4E2A AI \u5199\u7684\u5B57\u5728\u4EE3\u7801\u6216\u5F15\u7528\u4E2D\uFF0C\u65E0\u6CD5\u52A0\u6807\u8BB0\uFF0C\u6309\u4EBA\u5199\u8BA1": "{n} AI-written characters in code or quotes cannot be marked and count as human-written",
   "\uFF0C": ", ",
   "\u3001": ", ",
   "\uFF1A": ": ",

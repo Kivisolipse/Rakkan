@@ -4,7 +4,7 @@ import type { EditorView } from "@codemirror/view";
 import { diffChanges, insertQuote, Parser, parseAuthor, quoteText, setBookColor, signRevision, trimPaste, type Author, type ParseResult } from "./core";
 import { parseField, rakkanEditor, refreshEffect } from "./cm6/editor";
 import { STYLES, type StyleSettings } from "./cm6/resolve";
-import { processSection } from "./obsidian/reading";
+import { processSection, stopCodeObservers } from "./obsidian/reading";
 import { processWithoutLines } from "./obsidian/embeds";
 import { DEFAULT_SETTINGS, RakkanSettingTab, type RakkanSettings } from "./obsidian/settings";
 import { colorVars } from "./cm6/colors";
@@ -75,6 +75,7 @@ export default class RakkanPlugin extends Plugin {
       window.cancelAnimationFrame(anchorFrame);
       anchorFrame = window.requestAnimationFrame(() => this.anchorReading());
     };
+    this.register(() => window.cancelAnimationFrame(anchorFrame));
     this.registerMarkdownPostProcessor((el, ctx) => {
       // PDF export renders the pieces itself and colours them with their real lines.
       if (el.closest(".rk-export")) return;
@@ -108,6 +109,7 @@ export default class RakkanPlugin extends Plugin {
         timer = window.setTimeout(refreshStatus, 250);
       }),
     );
+    this.register(() => window.clearTimeout(timer));
     this.app.workspace.onLayoutReady(() => {
       refreshStatus();
       // Reading views restored before the plugin loaded were rendered without it.
@@ -599,6 +601,7 @@ export default class RakkanPlugin extends Plugin {
   }
 
   override onunload() {
+    stopCodeObservers();
     for (const doc of appDocuments(this.app)) {
       doc.body.removeClass("rk-mode-writing", "rk-mode-review");
       doc.body.setCssProps(Object.fromEntries(this.colorKeys.map((k) => [k, ""])));
@@ -615,6 +618,7 @@ export default class RakkanPlugin extends Plugin {
     if (!ok(s.aiStyle)) s.aiStyle = DEFAULT_SETTINGS.aiStyle;
     if (!ok(s.quoteStyle)) s.quoteStyle = DEFAULT_SETTINGS.quoteStyle;
     if (s.forceStyle && !ok(s.forceStyle)) s.forceStyle = "";
+    s.bookPath = normalizePath((typeof s.bookPath === "string" && s.bookPath.trim()) || DEFAULT_SETTINGS.bookPath);
     for (const m of [s.familyStyle, s.modelStyle]) for (const k of Object.keys(m)) if (!ok(m[k])) delete m[k];
   }
 

@@ -107,5 +107,6 @@ function convertIA(editor: Editor, authors: Record<string, Author>, owner?: stri
   if (res.quotes) parts.push(t("{n} 处参考已转为引用", { n: res.quotes }));
   if (res.others.length) parts.push(t("{names} 的文字已转为引用", { names: res.others.join(t("、")) }));
   if (res.referenceChars) parts.push(t("另有 {n} 个字的参考无法转为引用（其中已含引号），保留为普通文字", { n: res.referenceChars }));
+  if (res.unmarked) parts.push(t("{n} 个 AI 写的字在代码或引用中，无法加标记，按人写计", { n: res.unmarked }));
   new Notice(parts.join(t("，")));
 }

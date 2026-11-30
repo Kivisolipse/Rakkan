@@ -195,6 +195,12 @@ const HOLE = String.fromCharCode(0xe000);
  * Rakkan markers. Lines that cannot carry markers (code, quotes) stay as they are.
  */
 export function applyOwners(plain: string, owners: string, keys: Array<string | undefined> = []): string {
+  return writeOwners(plain, owners, keys).text;
+}
+
+/** As applyOwners, also counting the AI characters left unmarked on lines that cannot carry markers. */
+function writeOwners(plain: string, owners: string, keys: Array<string | undefined>): { text: string; unmarked: number } {
+  let unmarked = 0;
   const r = parse(plain);
   const edits: Array<{ from: number; to: number; insert: string }> = [];
   r.lines.forEach((line, i) => {
@@ -235,11 +241,14 @@ export function applyOwners(plain: string, owners: string, keys: Array<string | 
       let n = 0;
       next = next.replace(new RegExp(HOLE, "g"), () => plain.slice(quotes[n].from, quotes[n++].to));
     }
-    if (next !== null && next !== text) edits.push({ from: line.from, to: line.to, insert: next });
+    if (next === null) {
+      // Fences and other structural lines are syntax; only text, code included, counts.
+      if (ctx.mode !== "other" || ctx.codeFence !== undefined) for (let o = line.from; o < line.to; o++) if (owners[o] === "A" && !/\s/.test(plain[o])) unmarked++;
+    } else if (next !== text) edits.push({ from: line.from, to: line.to, insert: next });
   });
   let out = plain;
   for (const e of edits.reverse()) out = out.slice(0, e.from) + e.insert + out.slice(e.to);
-  return out;
+  return { text: out, unmarked };
 }
 
 export interface FromIA {
@@ -252,6 +261,8 @@ export interface FromIA {
   quotes: number;
   /** Other people (not the owner of the vault) whose text became quotes. */
   others: string[];
+  /** AI characters on lines that cannot carry markers (code, quotes): they stay unmarked. */
+  unmarked: number;
 }
 
 export interface FromIAOptions {
@@ -401,11 +412,14 @@ export function fromIA(text: string, opts: FromIAOptions = {}): FromIA | null {
     k = end;
   }
 
-  let out = applyOwners(plain, owners, keys);
+  const written = writeOwners(plain, owners, keys);
+  let out = written.text;
   const known = parse(out).definitions;
   const lines = [...defs].filter(([key]) => !(key in known)).map(([, line]) => line);
-  if (lines.length) out = out.replace(/\n*$/, "\n") + "\n" + lines.join("\n") + "\n";
-  return { text: out, hashOk: parsed.hash.ok, referenceChars, quotes, others };
+  // New lines follow the note's own line ending.
+  const nl = plain.includes("\r\n") ? "\r\n" : "\n";
+  if (lines.length) out = out.replace(/(?:\r?\n)*$/, nl) + nl + lines.join(nl) + nl;
+  return { text: out, hashOk: parsed.hash.ok, referenceChars, quotes, others, unmarked: written.unmarked };
 }
 
 // ── Writing a block ─────────────────────────────────────────────────────

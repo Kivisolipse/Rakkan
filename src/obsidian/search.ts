@@ -11,8 +11,8 @@
 // missing is skipped, and its toggle is not shown.
 
 import { around } from "monkey-around";
-import { Component, MarkdownView, setIcon, setTooltip, type App, type Editor, type EditorPosition, type WorkspaceLeaf } from "obsidian";
-import { looseQuery, looseRegex } from "../core";
+import { Component, MarkdownView, Notice, setIcon, setTooltip, type App, type Editor, type EditorPosition, type WorkspaceLeaf } from "obsidian";
+import { looseQuery, looseRegex, parse, replaceKeepingOwners } from "../core";
 import { t } from "../i18n";
 
 interface SearchPane {
@@ -69,12 +69,46 @@ function looseCursor(editor: Editor, query: string) {
     },
     findAll: () => matches().map(pos),
     replace(text: string, origin?: string) {
-      if (current) editor.replaceRange(text, current.from, current.to, origin);
+      if (current) applyEdits(editor, [{ from: editor.posToOffset(current.from), to: editor.posToOffset(current.to) }], text, origin);
     },
     replaceAll(text: string, origin?: string) {
-      editor.transaction({ changes: matches().map((m) => ({ ...pos(m), text })) }, origin);
+      applyEdits(editor, matches(), text, origin);
     },
   };
+}
+
+/**
+ * Replace matches with `text`. A match that crosses markers does not take them
+ * with it: its line is written anew, the typed text the user's, the rest with
+ * the owners it had. Matches that cannot be replaced so are left as they are.
+ */
+function applyEdits(editor: Editor, ms: Array<{ from: number; to: number }>, text: string, origin?: string) {
+  const value = editor.getValue();
+  const crosses = (m: { from: number; to: number }) => /[&@]/.test(value.slice(m.from, m.to));
+  const lineOf = (offset: number) => editor.offsetToPos(offset).line;
+  const rewrite = new Set(ms.filter(crosses).map((m) => lineOf(m.from)));
+  const changes: Array<{ from: EditorPosition; to: EditorPosition; text: string }> = [];
+  const byLine = new Map<number, Array<{ from: number; to: number }>>();
+  let skipped = 0;
+  for (const m of ms) {
+    const first = lineOf(m.from);
+    const last = lineOf(m.to);
+    if (first === last && rewrite.has(first)) byLine.set(first, [...(byLine.get(first) ?? []), m]);
+    else if (crosses(m) || [...rewrite].some((n) => n >= first && n <= last)) skipped++;
+    else changes.push({ from: editor.offsetToPos(m.from), to: editor.offsetToPos(m.to), text });
+  }
+  if (byLine.size) {
+    const contexts = parse(value).lineContexts;
+    for (const [n, list] of byLine) {
+      const start = editor.posToOffset({ line: n, ch: 0 });
+      const line = editor.getLine(n);
+      const out = replaceKeepingOwners(line, contexts[n], list.map((m) => ({ from: m.from - start, to: m.to - start })), text);
+      if (out === null) skipped += list.length;
+      else changes.push({ from: { line: n, ch: 0 }, to: { line: n, ch: line.length }, text: out });
+    }
+  }
+  if (changes.length) editor.transaction({ changes }, origin);
+  if (skipped) new Notice(t("{n} 处匹配跨过无法改写的标记，未替换", { n: skipped }));
 }
 
 export class NativeSearch extends Component {

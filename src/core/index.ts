@@ -4,7 +4,7 @@ export { parseSignature, familyOf, signatureFamily, signatureLabel, BUILTIN_FAMI
 export type { Family, ExtraPrefix } from "./signature";
 export { stripMarkers, codeBlockText, fenceLines, mayHaveMarkers } from "./strip";
 export type { Stripped } from "./strip";
-export { dropMarkerRuns, excerpt, findLoose, findPlain, looseQuery, looseRegex, looseRegexSource } from "./search";
+export { dropMarkerRuns, excerpt, findLoose, findPlain, looseQuery, looseRegex, looseRegexSource, replaceKeepingOwners } from "./search";
 export type { PlainHit } from "./search";
 export { scanInline, parseLine } from "./inline";
 export { setOwner, rewriteLine, rewriteLineDetailed, rewriteCodeLine, minimalChange, diffChanges, atomicRanges } from "./rewrite";

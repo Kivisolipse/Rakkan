@@ -4,7 +4,7 @@
 // colour. Read the note, find each rendered piece by its words, and process it
 // with the lines it really has.
 
-import { TFile, type App, type MarkdownPostProcessorContext } from "obsidian";
+import { TFile, type App, type MarkdownPostProcessorContext, type MarkdownRenderChild } from "obsidian";
 import { alignSections, splitSections } from "../core";
 import { parseCached, processSection, type ReadingDeps } from "./reading";
 
@@ -44,6 +44,8 @@ function place(el: HTMLElement, ctx: MarkdownPostProcessorContext, deps: Reading
         : ({
             ...ctx,
             getSectionInfo: () => ({ text, lineStart: pieces[at].lineStart, lineEnd: pieces[at].lineEnd }),
+            // A spread copies no methods: what the piece adds still lives as long as the section.
+            addChild: (child: MarkdownRenderChild) => ctx.addChild(child),
           } as MarkdownPostProcessorContext);
     processSection(kid, sub, deps);
   });

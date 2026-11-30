@@ -304,7 +304,7 @@ function pasteHandler(e: ClipboardEvent, view: EditorView) {
 
 // ── Collapsing block lines ──────────────────────────────────────────────
 
-const BLANK = /^s*$/;
+const BLANK = /^\s*$/;
 
 /**
  * Ranges to collapse away from the cursor: each block opener with the blank
