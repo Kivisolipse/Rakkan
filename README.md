@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>Every character, signed.</b><br>
-  An Obsidian plugin that shows, in colour, which words of a note you wrote, which an AI wrote, and which you quoted.
+  An Obsidian plugin that shows, in colour and type, which words of a note you wrote, which an AI wrote, and which you quoted.
 </p>
 
 <p align="center">
@@ -10,8 +10,8 @@
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/screenshot-en-dark.png">
-  <img alt="A note in Obsidian: Chaucer's lines in blue as a quote, Eliot's lines in plain text, a paragraph marked as AI in rainbow text" src="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/screenshot-en-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/hands-en-dark.png">
+  <img alt="A note in Obsidian, the window divided by a horizontal line. Above it, Hands: Chaucer's lines in a book face underlined in blue, Eliot's lines in a serif, three words an AI wrote in a sans-serif underlined in green. Below it, colour: a paragraph marked as AI in rainbow text." src="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/hands-en-light.png">
 </picture>
 
 ## Markers
@@ -26,16 +26,37 @@
 
 Without the plugin, the note still reads as ordinary Markdown. The full syntax is in [docs/SPEC.md](docs/SPEC.md).
 
-Select text, right-click and choose **Rakkan → Mark as AI-generated**. What you type inside AI text is marked as yours. Reading view shows only the colours.
+Select text, right-click and choose **Rakkan → Mark as AI-generated**. What you type inside AI text is marked as yours. Reading view hides the markers.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/demo-en-dark.gif">
-  <img alt="Marking a phrase as AI from the right-click menu, typing a sentence at the end of an AI paragraph, then switching to reading view" src="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/demo-en-light.gif">
+  <img alt="With Hands on, marking a phrase as AI from the right-click menu, typing a sentence in a serif at the end of an AI paragraph, then switching to reading view" src="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/demo-en-light.gif">
+</picture>
+
+## Hands
+
+With **Hands** turned on, your words are set in a serif, AI text in a sans-serif and quotes in a book face; Chinese, Japanese and Korean notes have counterparts of their own. Printed in black and white, the three are still easy to tell apart.
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/screenshot-en-dark.png">
+    <img width="49%" alt="A note in Obsidian: Chaucer's lines in blue as a quote, Eliot's lines in plain text, a paragraph marked as AI in rainbow text" src="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/screenshot-en-light.png">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/hands-fonts-en-dark.png">
+    <img width="49%" alt="The same note with Hands on, a line of each kind led out to the name of its typeface: book face for the quote, serif for your words, sans-serif for the AI paragraph" src="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/hands-fonts-en-light.png">
+  </picture>
+</p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/hands-loop-en-dark.gif">
+  <img alt="The same note switching between colour and Hands: in colour, the AI paragraph in rainbow text and the quote in blue; with Hands, your words in a serif, the AI text in a sans-serif and the quote in a book face, the last two underlined" src="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/hands-loop-en-light.gif">
 </picture>
 
 ## Features
 
 - **Colour by model.** Each model family has its own colour. Any family or model can use gradient, rainbow (as in iA Writer) or underline instead.
+- **Hands.** A typeface for each kind of author, following the note's language, with fonts per writing system and font files from the vault.
 - **Live preview and reading view.** Markers hide when the cursor leaves the line; reading view shows only the colours.
 - **Status bar.** `Human 37% · AI 38% · Quotes 25%`; hover for the count by model and by author.
 - **Signing as you write.** Text you type inside AI text is wrapped in `@@…@@`. Moved lines keep their authors. Copied text leaves the markers behind.
@@ -86,6 +107,7 @@ Rakkan makes no network requests and collects no data.
 
 - **Clipboard.** Rakkan reads the clipboard only when you run **Paste as AI-generated**, **Paste as quote** or **Paste revision**. When you copy, it puts the text on the clipboard without markers.
 - **Vault.** It lists the notes in your vault only to search them while ignoring markers.
+- **Fonts.** It reads the names of the installed fonts only when you select **Choose from system fonts**. **Copy as CSS snippet** puts the Hands settings on the clipboard.
 - **PDF.** On desktop, **Export as PDF** prints through Electron, as Obsidian's own Export to PDF does. It saves the file where you choose in the save dialog, which may be outside your vault.
 
 ## Development

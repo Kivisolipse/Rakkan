@@ -2,11 +2,12 @@
 
 **English** · [中文](GUIDE.zh.md)
 
-Each feature in detail: export and conversion, search, and markers in code. The syntax is in [SPEC.md](SPEC.md).
+Each feature in detail: Hands, export and conversion, search, and markers in code. The syntax is in [SPEC.md](SPEC.md).
 
 ## What the plugin does
 
 - **Colour by model family.** Claude, GPT, Gemini, DeepSeek… each has a default colour, and the text itself is coloured (after iA Writer). Each family or model can have its own style: coloured, gradient or rainbow text, or an underline. Rainbow text is drawn as in iA Writer: the colour follows a character's horizontal position on the page, from orange on the left through red, pink and purple to blue on the right.
+- **Hands.** A typeface for each kind of author, by the note's language: see [Hands](#hands).
 - **Live preview.** Markers and the opener and closer lines of blocks hide when the cursor is elsewhere.
 - **Reading view.** The same colours, with no markers.
 - **Status bar.** `Human 72% · AI 28%`. Hover to see how much each model wrote; click to see warnings (an unclosed code fence, markers swallowed by a formula, a missing blank line…).
@@ -36,6 +37,42 @@ When the parts of one quote were written by different authors (the quotation mar
 The menu lists only the choices that can be written. A few quotes can't be rewritten automatically, for example one with an unpaired `&&` or `@@` next to it; then no menu opens, a notice gives the reason, and the quote is left to be fixed by hand.
 
 A cited blockquote is handled the same way: marked as an AI citation, it goes into an AI block; confirmed inside an AI block, it moves out of the block, which continues after it. The result is written back into the note as ordinary markers: it stays with the note and is not lost in another app. **Go to next unclarified quote** moves the cursor to the next flagged quote, and after the last one starts again from the top. In the status bar warnings, a flagged quote has a **Clarify quote** button.
+
+## Hands
+
+**Hands** in the settings (off by default) gives each kind of author a typeface. In Chinese, kaiti for your words, a sans-serif for AI text and a Song serif for quotes; Japanese uses kyokasho, gothic and mincho, Korean gungseo, gothic and myeongjo, and English a serif, a sans-serif and a book serif. Only the display changes: no syntax, and no file is modified.
+
+- **Body text.** By default only your words inside AI text (the `@@…@@` islands) take the human typeface; the rest follows the theme. **Human font for body text** changes everything you wrote. The note's title keeps the theme's font. A text font set in Settings → Appearance takes precedence.
+- **Colour.** In review mode, AI text and quotes mix in a share of their family's colour (**Family colour share**, up to 60%); writing mode shows no colour. The underline style suits Hands: the typeface tells the kind of author, the colour of the underline which one.
+- **Languages.** A note's language comes from its frontmatter (**Language property**, `lang` by default), as a BCP 47 tag such as `zh-Hant`, `ja`, `ko` or `en`. It selects that language's built-in fonts, and its font group when there is one. A group also covers more specific tags: a `zh` group covers `zh-Hant` and `zh-TW`, and `zh-TW`, `zh-HK` and `zh-MO` find a `zh-Hant` group. Embedded notes and hover previews use their own note's language.
+- **Font groups.** **Default** applies to all notes. Notes in a language with its own group use that group, and its empty fields fall back to Default. Each group has a **Preset** (**Built-in** leaves the stacks empty, for the built-in fonts of the note's language) and a font stack for each kind of author: a CSS `font-family` list, tried in order. **Choose from system fonts** puts an installed font at the front. The button beside each stack opens the details: weight, size adjustment (`font-size-adjust`), letter spacing, OpenType features, variable font axes, and fonts per script (Latin, Greek and Cyrillic, Han, kana, Hangul, CJK punctuation), which are combined into one font placed first in the stack.
+- **Preview.** Four sample lines (Chinese, Japanese, English, Korean) for each kind of author, with the font each one actually uses underneath. A first choice that is not installed is marked, and a warning appears when human text shows in the same font as AI text or quotes.
+- **AI font by family or model.** One per line, such as `claude = Georgia`; the left side is a family, a model ID or `@key`. A model takes precedence over its family, and characters the fonts lack use the AI stack.
+- **Font files in the vault.** `.ttf`, `.otf`, `.woff` and `.woff2` files in the vault can be added and used by name in any stack. On iPhone and iPad, this is the only way to use fonts the system does not provide. Chinese fonts are large: woff2 or a subset keeps sync small.
+- **Export.** **Export as PDF…** loads the same fonts into its print window and follows the note's language. With Hands on, **Generate Obsidian Publish styles (publish.css)** includes the Hands rules. Publish runs no plugin, so there the font stacks apply by name, without font files from the vault, fonts per script, or a note's language.
+- **Copy as CSS snippet** writes the settings as CSS variables, for a theme snippet or `publish.css`.
+
+**For themes and CSS snippets.** Hands writes only `--rk-*` variables, and its rules sit under `body.rk-hands` inside `:where()`, so a theme's own rules take precedence. A theme or snippet sets defaults with these variables, where `<role>` is `human`, `ai` or `quote`:
+
+| Variable | Sets |
+|---|---|
+| `--rk-font-<role>-default` | the font stack |
+| `--rk-weight-<role>-default` | `font-weight` |
+| `--rk-size-adjust-<role>-default` | `font-size-adjust` |
+| `--rk-tracking-<role>-default` | `letter-spacing` |
+| `--rk-features-<role>-default` | `font-feature-settings` |
+| `--rk-variations-<role>-default` | `font-variation-settings` |
+
+The settings come first: a model's or family's font (AI text only), then the group of the note's language, then Default, then these variables, then the built-in fonts.
+
+```css
+body {
+  --rk-font-human-default: "LXGW WenKai Screen", serif;
+  --rk-font-quote-default: "Noto Serif SC", serif;
+}
+```
+
+The body has `rk-hands` while Hands is on, and `rk-hands-text` when body text changes too. AI text, quotes and islands have `rk-ai`, `rk-quote` and `rk-island`; the editor and the reading sections of a note that gives its language have `rk-lang` and a `lang` attribute.
 
 ## Export and conversion
 
@@ -114,6 +151,8 @@ npm run demo      # builds and installs into demo-vault/; open that folder in Ob
 npm run stats -- path/to/notes             # the human, AI and quote share of each note
 npm run stats -- path/to/notes --verbose   # also lists every warning as file:line
 node skills/rakkan/scripts/rakkan.mjs lint path/to/notes   # the checks an agent runs (see skills/rakkan)
+node scripts/hands-shots.mjs   # the Hands screenshots in docs/images, from Obsidian with a throwaway profile
+node scripts/demo-gifs.mjs     # the README animations in docs/images, the same way (needs ffmpeg)
 ```
 
 The code has three layers: `src/core` (a parser in plain TypeScript), `src/cm6` (depends only on CodeMirror 6) and `src/obsidian` (settings, commands, reading view). `cli/rakkan.ts` is the `rakkan` command, which `npm run build` bundles into `skills/rakkan/scripts/rakkan.mjs`.

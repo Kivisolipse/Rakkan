@@ -166,8 +166,8 @@ body {
   --rk-hands-quote-builtin: "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "Hiragino Mincho ProN", "Yu Mincho", serif;
 }
 
-/* A note that names its language gets that language's built-in fonts. */
-:where(.rk-lang:lang(zh-Hant)) {
+/* A note that names its language gets that language's built-in fonts; Taiwan, Hong Kong and Macau, the traditional ones. */
+:where(.rk-lang:lang(zh-Hant), .rk-lang:lang(zh-TW), .rk-lang:lang(zh-HK), .rk-lang:lang(zh-MO)) {
   --rk-hands-human-builtin: "LXGW WenKai TC", "TW-Kai", BiauKai, "標楷體", DFKai-SB, "Kaiti TC", serif;
   --rk-hands-ai-builtin: system-ui, -apple-system, "Segoe UI", "PingFang TC", "Microsoft JhengHei UI", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
   --rk-hands-quote-builtin: "Source Han Serif TC", "Noto Serif TC", "Noto Serif CJK TC", "Songti TC", PMingLiU, MingLiU, serif;
@@ -220,6 +220,16 @@ body.rk-hands.rk-hands-text :where(.markdown-source-view .cm-content, .markdown-
   letter-spacing: var(--rk-lang-tracking-human, var(--rk-user-tracking-human, var(--rk-tracking-human-default)));
   font-feature-settings: var(--rk-lang-features-human, var(--rk-user-features-human, var(--rk-features-human-default)));
   font-variation-settings: var(--rk-lang-variations-human, var(--rk-user-variations-human, var(--rk-variations-human-default)));
+}
+
+/* A reading view's title, properties and backlinks are not body text: they keep the text font, as in live preview. */
+body.rk-hands.rk-hands-text :where(.markdown-rendered .mod-ui) {
+  font-family: var(--font-text);
+  font-weight: var(--font-weight, normal);
+  font-size-adjust: none;
+  letter-spacing: normal;
+  font-feature-settings: normal;
+  font-variation-settings: normal;
 }
 
 /* Fonts with different ascents on one line would make it taller than the others. */

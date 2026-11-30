@@ -214,7 +214,7 @@ describe("hands stylesheet", () => {
     const block = (sel: string) => css.slice(css.indexOf(sel), css.indexOf("}", css.indexOf(sel)));
     expect(block("body {\n  --rk-hands-human-builtin")).toContain(`--rk-hands-human-builtin: ${PRESET_STACKS["zh-Hans"].human};`);
     for (const id of ["zh-Hant", "ja", "ko", "en"] as const) {
-      const b = block(`:where(.rk-lang:lang(${id}))`);
+      const b = block(`:where(.rk-lang:lang(${id})`);
       for (const role of ["human", "ai", "quote"] as const) expect(b).toContain(`--rk-hands-${role}-builtin: ${PRESET_STACKS[id][role]};`);
     }
   });

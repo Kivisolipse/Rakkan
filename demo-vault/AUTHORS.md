@@ -10,3 +10,4 @@
 - @mies: Mies Example · 人 · #958275
 - @chaucer: Geoffrey Chaucer · 人 · #3b82f6
 - @caocao: 曹操 · 人 · #3b82f6
+- @basho: 松尾芭蕉 · 人 · #3b82f6

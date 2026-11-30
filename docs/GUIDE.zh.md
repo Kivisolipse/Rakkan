@@ -2,11 +2,12 @@
 
 [English](GUIDE.md) · **中文**
 
-各项功能、导出与互转、搜索和代码标记的详细说明。语法见 [SPEC.zh.md](SPEC.zh.md)。
+各项功能、字迹、导出与互转、搜索和代码标记的详细说明。语法见 [SPEC.zh.md](SPEC.zh.md)。
 
 ## 插件能做什么
 
 - **按模型家族上色**：Claude、GPT、Gemini、DeepSeek……各有默认颜色，字本身上色（参考 iA Writer），可以按家族、按具体模型换样式（彩色字、渐变字、彩虹字、下划线；彩虹字照 iA Writer 的画法：颜色跟着字在版面里的横向位置走，从左边的橙色经红、粉、紫到右边的蓝）
+- **字迹**：按作者种类换字体，随笔记的语言切换，见下文[字迹](#字迹)
 - **实时预览**：光标不在时藏起标记和块的开合行
 - **阅读视图**：同样上色，标记不显示
 - **状态栏**：原创 72% · AI 28%，悬停看每个模型写了多少字；点击查看提醒（没闭合的代码围栏、被公式吞掉的标记、缺空行……）
@@ -36,6 +37,42 @@
 菜单只列出能写成的选项。少数写法无法自动改写，例如引文旁有不成对的 `&&` 或 `@@`；这时不打开菜单，只提示原因，需手动处理。
 
 带出处的引用块同样处理：标为 AI 的出处声明时放进 AI 块；在 AI 块里确认时移出 AI 块，AI 块在它后面接着写。澄清的结果以普通标记写回笔记：跟着笔记走，换用别的软件也不会丢。「跳到下一处待澄清的引文」把光标移到下一处待澄清的引文，到最后一处后从头开始。状态栏的提醒里，待澄清的引文有「澄清引文」按钮。
+
+## 字迹
+
+设置里的「字迹」（默认关闭）按作者种类换字体：中文里自己写的用楷体，AI 写的用黑体，引文用宋体；日文用教科书体、黑体、明朝体，韩文用宫书体、哥特体、明朝体，英文用衬线、无衬线、书籍衬线。只改变显示，不改语法，也不改动文件。
+
+- **正文**：默认只有 AI 文字里你写的部分（`@@…@@` 岛）用人写的字体，其余跟随主题；打开「正文也用人写的字体」后，你写的文字都换成这种字体，笔记标题仍用主题的字体。「设置 → 外观」中指定了正文字体时，正文保持该字体。
+- **颜色**：审阅模式下，AI 文字和引文混入一定比例的家族颜色（「家族色比例」，最高 60%）；写作模式不着色。下划线样式和字迹最搭：字体说明是哪类作者，下划线的颜色说明是哪一位。
+- **语言**：笔记的语言取自 frontmatter（「语言字段」，默认 `lang`），值为 BCP 47 语言标签，如 `zh-Hant`、`ja`、`ko`、`en`。它决定用哪种语言的内置字体，有这种语言的字体组时也用这一组。字体组也适用于更具体的标签：`zh` 组涵盖 `zh-Hant`、`zh-TW`，`zh-TW`、`zh-HK`、`zh-MO` 也会用 `zh-Hant` 组。嵌入的笔记和悬停预览用各自笔记的语言。
+- **字体组**：「默认」用于所有笔记；为某一语言建组后，该语言的笔记改用这一组，未填的项沿用「默认」。每组有「预设」（「内置」即字体栈留空，按笔记的语言使用内置字体），以及三种作者各一个字体栈：CSS 的 `font-family` 列表，按顺序回退。「从系统字体中选」把已安装的字体加到最前面。字体栈旁的按钮打开细项：字重、字号对齐（`font-size-adjust`）、字距、OpenType 特性、可变字体轴，以及按文字系统指定的字体（拉丁字母、希腊字母与西里尔字母、汉字、假名、谚文、中日韩标点），这些字体合成一个字体，放在字体栈最前面。
+- **预览**：中文、日文、英文、韩文四行样例，每格下面写实际用到的字体；第一选择未安装时会标出，人写与 AI、人写与引文显示为同一字体时给出提醒。
+- **按家族或模型指定 AI 字体**：每行一项，如 `claude = Georgia`；等号左边是家族、模型 ID 或 `@key`。模型优先于家族；字体中没有的字符使用 AI 字体栈。
+- **库里的字体文件**：添加库中的 `.ttf`、`.otf`、`.woff`、`.woff2` 文件，在任意字体栈中按名称使用。iPhone 和 iPad 只能用这种方式使用系统以外的字体。中文字体文件较大，建议用 woff2 或子集，以免占用同步空间。
+- **导出**：「导出为 PDF…」在打印窗口里加载同样的字体，并按笔记的语言选字体组。打开字迹时，「生成 Obsidian Publish 样式（publish.css）」会带上字迹的规则；Publish 不运行插件，那里按名称使用字体栈，不含库里的字体文件、按文字系统指定的字体和笔记的语言。
+- **复制为 CSS 片段**：把字迹设置写成 CSS 变量，可用于主题片段或 `publish.css`。
+
+**给主题和 CSS 片段**：字迹只写 `--rk-*` 变量，规则都在 `body.rk-hands` 下并用 `:where()` 包住，主题自己的规则优先。主题或片段用下面的变量设默认值，`<role>` 为 `human`、`ai` 或 `quote`：
+
+| 变量 | 设置 |
+|---|---|
+| `--rk-font-<role>-default` | 字体栈 |
+| `--rk-weight-<role>-default` | `font-weight` |
+| `--rk-size-adjust-<role>-default` | `font-size-adjust` |
+| `--rk-tracking-<role>-default` | `letter-spacing` |
+| `--rk-features-<role>-default` | `font-feature-settings` |
+| `--rk-variations-<role>-default` | `font-variation-settings` |
+
+设置里填了的优先：先是模型或家族的字体（只用于 AI 文字），然后是笔记语言的字体组、「默认」组，再是这些变量，最后是内置字体。
+
+```css
+body {
+  --rk-font-human-default: "LXGW WenKai Screen", serif;
+  --rk-font-quote-default: "Noto Serif SC", serif;
+}
+```
+
+字迹打开时 body 带 `rk-hands`，正文也换字体时再带 `rk-hands-text`。AI 文字、引文和岛分别带 `rk-ai`、`rk-quote`、`rk-island`；写明语言的笔记，其编辑区和阅读视图各段带 `rk-lang` 和 `lang` 属性。
 
 ## 导出和互转
 
@@ -112,6 +149,8 @@ npm run demo      # 构建并装进 demo-vault/，用 Obsidian 打开这个文�
 npm run stats -- path/to/notes             # 统计每篇的原创、AI 生成、引用比例
 npm run stats -- path/to/notes --verbose   # 另列出每条提醒（文件:行）
 node skills/rakkan/scripts/rakkan.mjs lint path/to/notes   # agent 自检用的检查（见 skills/rakkan）
+node scripts/hands-shots.mjs   # docs/images 里字迹的截图，用一次性的配置运行 Obsidian 生成
+node scripts/demo-gifs.mjs     # README 里的动图，生成方式相同（需要 ffmpeg）
 ```
 
 代码分三层：`src/core`（纯 TypeScript 解析器）、`src/cm6`（只依赖 CodeMirror 6）、`src/obsidian`（设置、命令、阅读视图）。`cli/rakkan.ts` 是 `rakkan` 命令，`npm run build` 会把它打包成 `skills/rakkan/scripts/rakkan.mjs`。

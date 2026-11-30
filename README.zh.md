@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>每个字都有落款。</b><br>
-  一个 Obsidian 插件，用颜色标出笔记里哪些字是你写的、哪些是 AI 写的、哪些是引用的。
+  一个 Obsidian 插件，用颜色和字体标出笔记里哪些字是你写的、哪些是 AI 写的、哪些是引用的。
 </p>
 
 <p align="center">
@@ -10,8 +10,8 @@
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/screenshot-zh-dark.png">
-  <img alt="Obsidian 中的《赤壁赋》：标为 AI 的一段显示为彩虹字，曹操的诗句显示为引用的蓝色，其余为正文颜色" src="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/screenshot-zh-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/hands-zh-dark.png">
+  <img alt="Obsidian 中的《赤壁赋》，一条横线把窗口分成上下两部分。上为颜色：标为 AI 的一段显示为彩虹字。下为字迹：正文为楷体，AI 写的一句为黑体并带绿色下划线，曹操的诗句为宋体并带蓝色下划线。" src="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/hands-zh-light.png">
 </picture>
 
 ## 标记
@@ -26,16 +26,37 @@
 
 不装插件，笔记仍是普通的 Markdown。完整语法见 [docs/SPEC.zh.md](docs/SPEC.zh.md)。
 
-选中文字，右键选 **Rakkan → 标记为 AI 生成**；在 AI 文字里打的字自动记为你写的；阅读视图只留颜色。
+选中文字，右键选 **Rakkan → 标记为 AI 生成**；在 AI 文字里打的字自动记为你写的；阅读视图不显示标记。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/demo-zh-dark.gif">
-  <img alt="用右键菜单把一句标为 AI，在 AI 段落末尾续写一句，再切到阅读视图" src="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/demo-zh-light.gif">
+  <img alt="打开字迹后，用右键菜单把一句标为 AI，在 AI 段落末尾续写一句，续写的字为楷体，再切到阅读视图" src="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/demo-zh-light.gif">
+</picture>
+
+## 字迹
+
+打开**字迹**后，你写的字用楷体，AI 写的用黑体，引用的用宋体；日文、韩文、英文各有对应的字体。印成黑白也分得清。
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/screenshot-zh-dark.png">
+    <img width="49%" alt="Obsidian 中的《赤壁赋》：标为 AI 的一段显示为彩虹字，曹操的诗句显示为引用的蓝色，其余为正文颜色" src="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/screenshot-zh-light.png">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/hands-fonts-zh-dark.png">
+    <img width="49%" alt="同一篇《赤壁赋》打开字迹，三处文字各引出一条线，分别标注楷体（人写）、黑体（AI）、宋体（引文）" src="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/hands-fonts-zh-light.png">
+  </picture>
+</p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/hands-loop-zh-dark.gif">
+  <img alt="同一篇《赤壁赋》在颜色和字迹之间来回切换：颜色下 AI 一段为彩虹字，引文为蓝色；字迹下正文为楷体，AI 为黑体，引文为宋体，后两者带下划线" src="https://raw.githubusercontent.com/Kivisolipse/Rakkan/main/docs/images/hands-loop-zh-light.gif">
 </picture>
 
 ## 功能
 
 - **按模型着色**：每个模型家族有各自的颜色，任一家族或模型都可改用渐变、彩虹字（同 iA Writer）或下划线。
+- **字迹**：按作者种类换字体，随笔记的语言切换；可以按文字系统指定字体，也可以用库里的字体文件。
 - **实时预览与阅读视图**：光标离开后隐藏标记；阅读视图只显示颜色。
 - **状态栏**：`原创 81% · AI 17% · 引用 2%`，悬停可查看各模型、各作者的字数。
 - **边写边署名**：在 AI 文字中输入的内容自动包进 `@@…@@`；移动的行保留原有署名；复制到别处时不带标记。
@@ -86,6 +107,7 @@ Rakkan 不发出任何网络请求，也不收集任何数据。
 
 - **剪贴板**：只在你运行「粘贴为 AI 生成」「粘贴为引用」「粘贴修改」时读取剪贴板；复制时，放进剪贴板的是去掉标记的文字。
 - **库**：列出库里的笔记，只用于忽略标记的搜索。
+- **字体**：只在你点「从系统字体中选」时读取已安装字体的名称；「复制为 CSS 片段」把字迹设置放进剪贴板。
 - **PDF**：在桌面端，「导出为 PDF」与 Obsidian 自带的导出 PDF 一样通过 Electron 打印，文件保存到你在保存对话框中选择的位置，可能位于库外。
 
 ## 开发
