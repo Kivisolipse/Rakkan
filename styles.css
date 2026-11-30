@@ -861,6 +861,10 @@ body.rk-print-window.rk-print-preview > .print {
 .rk-news-hands.rk-news-body {
   font-family: var(--rk-lang-font-human, var(--rk-user-script-human,) var(--rk-user-lead-human,) var(--rk-user-font-human, var(--rk-font-human-default, var(--rk-hands-human-builtin)))), var(--font-text, serif);
 }
+/* The human fonts without the theme's font, which the body text above falls back on: whether any of them is installed. */
+.rk-news-hands .rk-news-probe {
+  font-family: var(--rk-lang-font-human, var(--rk-user-script-human,) var(--rk-user-lead-human,) var(--rk-user-font-human, var(--rk-font-human-default, var(--rk-hands-human-builtin)))), serif;
+}
 .rk-news-hands .rk-ai {
   font-family: var(--rk-f,) var(--rk-lang-font-ai, var(--rk-user-script-ai,) var(--rk-user-lead-ai,) var(--rk-user-font-ai, var(--rk-font-ai-default, var(--rk-hands-ai-builtin))));
 }

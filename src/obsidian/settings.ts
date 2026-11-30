@@ -68,7 +68,7 @@ export const DEFAULT_SETTINGS: RakkanSettings = {
   pdf: DEFAULT_PDF,
   bookPath: "AUTHORS.md",
   language: "auto",
-  // A first install. Settings saved before Hands existed have none, and get DEFAULT_HANDS (off).
+  // Settings saved before Hands existed have none, and take these too, with the rest of the Hands look.
   hands: { ...DEFAULT_HANDS, enabled: true, bodyText: true },
   notices: true,
 };

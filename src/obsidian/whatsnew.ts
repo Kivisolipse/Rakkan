@@ -58,7 +58,8 @@ export function hasHandsLook(s: RakkanSettings): boolean {
   return s.hands.enabled && s.hands.bodyText && s.aiStyle === "underline" && s.quoteStyle === "underline" && !s.forceStyle;
 }
 
-function setHandsLook(s: RakkanSettings) {
+/** The Hands look: Hands on body text, AI text and quotes underlined, no style forced on every author. */
+export function setHandsLook(s: RakkanSettings) {
   s.hands = { ...s.hands, enabled: true, bodyText: true };
   s.aiStyle = "underline";
   s.quoteStyle = "underline";
@@ -131,6 +132,7 @@ export class NoticeModal extends Modal {
     if (on) this.panel(panels, t("彩色字"), "rk-news-colour", { ...s, authors: o.authors, aiStyle: "color", quoteStyle: "color", forceStyle: "" });
     else this.panel(panels, t("现在"), "rk-lang", { ...s, authors: o.authors });
     const box = this.panel(panels, on ? t("字迹＋下划线（当前）") : t("字迹＋下划线"), `rk-lang rk-news-hands${o.textFontSet ? "" : " rk-news-body"}`, hands);
+    box.createSpan({ cls: "rk-news-probe", attr: { hidden: "" } });
     void this.checkFonts(box, contentEl.createDiv({ cls: "rk-news-warn" }), t);
 
     contentEl.createEl("p", { cls: "rk-news-foot", text: t("可在设置中随时更改。") });
@@ -191,18 +193,17 @@ export class NoticeModal extends Modal {
     const human = box.querySelector<HTMLElement>("span:not([class])");
     const ai = box.querySelector<HTMLElement>(".rk-ai");
     const quote = box.querySelector<HTMLElement>(".rk-quote");
-    if (run !== this.run || !human || !ai || !quote) return;
+    const probe = box.querySelector<HTMLElement>(".rk-news-probe");
+    if (run !== this.run || !human || !ai || !quote || !probe) return;
     const ink = new Ink(box.doc);
     const text = human.textContent ?? "";
-    const cs = box.win.getComputedStyle(human);
-    // Body text without any of the human fonts ends in the theme's font list, which styles.css puts after them.
-    const families = familyList(cs.fontFamily);
-    const theme = familyList(cs.getPropertyValue("--font-text"));
-    const own = families.slice(0, families.length - theme.length);
-    const humanMissing = own.length > 0 && theme.length > 0 && families.slice(own.length).join() === theme.join() && !ink.used(own, text).used;
-    // A quote without any of its fonts ends in a generic serif.
-    const quoteUsed = ink.used(familyList(box.win.getComputedStyle(quote).fontFamily), text).used;
-    const quoteMissing = !quoteUsed || isGeneric(quoteUsed);
+    // The human fonts alone, without the theme's font that body text falls back on, and a quote's, each ending in a generic serif.
+    const missing = (el: HTMLElement) => {
+      const used = ink.used(familyList(box.win.getComputedStyle(el).fontFamily), text).used;
+      return !used || isGeneric(used);
+    };
+    const humanMissing = missing(probe);
+    const quoteMissing = missing(quote);
     const [h, a, q] = [human, ai, quote].map((el) => ink.printOf(el, text));
     const messages: string[] = [];
     if (humanMissing) messages.push(t("本机未安装人写字体：正文保持主题字体，仍以下划线区分。"));

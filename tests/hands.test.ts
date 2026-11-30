@@ -333,7 +333,7 @@ describe("hands stylesheet", () => {
     // The lead goes before the theme's and the built-in fonts, which stand where the default group sets no stack.
     for (const role of ["human", "ai", "quote"] as const) {
       const chain = `var(--rk-user-script-${role},) var(--rk-user-lead-${role},) var(--rk-user-font-${role}, var(--rk-font-${role}-default, var(--rk-hands-${role}-builtin)`;
-      expect(css.split(chain).length - 1).toBe(role === "human" ? 3 : 2);
+      expect(css.split(chain).length - 1).toBe(role === "human" ? 4 : 2);
     }
   });
 

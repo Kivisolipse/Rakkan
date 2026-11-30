@@ -11,7 +11,7 @@ import { colorVars } from "./cm6/colors";
 import { loadHands } from "./cm6/hands";
 import { importFonts } from "./obsidian/fontimport";
 import { HandsView, textFontSet } from "./obsidian/hands";
-import { hasHandsLook, NOTICE_ID, NOTICE_KEY, NoticeModal } from "./obsidian/whatsnew";
+import { hasHandsLook, NOTICE_ID, NOTICE_KEY, NoticeModal, setHandsLook } from "./obsidian/whatsnew";
 import { appDocuments } from "./obsidian/windows";
 import { DiagnosticsModal, statusText } from "./obsidian/statusbar";
 import { NativeSearch } from "./obsidian/search";
@@ -50,6 +50,8 @@ export default class RakkanPlugin extends Plugin {
   private hands = new HandsView(this.app);
   /** No saved settings when the plugin loaded: a first install. */
   private fresh = false;
+  /** Settings saved before Hands existed, given the Hands look when the plugin loaded. */
+  private upgraded = false;
 
   override async onload() {
     await this.loadSettings();
@@ -621,7 +623,8 @@ export default class RakkanPlugin extends Plugin {
   async loadSettings() {
     const saved = (await this.loadData()) as Partial<RakkanSettings> | null;
     this.fresh = !saved;
-    this.settings = { ...DEFAULT_SETTINGS, ...saved, hands: loadHands(saved ? saved.hands : DEFAULT_SETTINGS.hands) };
+    this.upgraded = !!saved && saved.hands == null;
+    this.settings = { ...DEFAULT_SETTINGS, ...saved, hands: loadHands(saved?.hands ?? DEFAULT_SETTINGS.hands) };
     setLanguage(this.settings.language, getLanguage());
     // Drop style names that no longer exist (the old background styles).
     const s = this.settings;
@@ -631,6 +634,8 @@ export default class RakkanPlugin extends Plugin {
     if (s.forceStyle && !ok(s.forceStyle)) s.forceStyle = "";
     s.bookPath = normalizePath((typeof s.bookPath === "string" && s.bookPath.trim()) || DEFAULT_SETTINGS.bookPath);
     for (const m of [s.familyStyle, s.modelStyle]) for (const k of Object.keys(m)) if (!ok(m[k])) delete m[k];
+    // Hands is the default look: settings saved before it existed take it too, and the welcome window offers the colour look back.
+    if (this.upgraded) setHandsLook(s);
   }
 
   /** data.json changed on disk (Obsidian Sync brought another device's settings): apply them without a restart. */
@@ -667,7 +672,8 @@ export default class RakkanPlugin extends Plugin {
   }
 
   /**
-   * Once per notice on each device: on a first install, or after an update to a look the settings do not already give.
+   * Once per notice on each device: on a first install, after an update that gave the settings the Hands look, or after
+   * an update to a look the settings do not already give.
    * Kept in the device's storage, not in data.json: nothing is written unless asked, so a phone that has not yet
    * received the synced settings cannot send its defaults over another device's.
    */
@@ -675,7 +681,7 @@ export default class RakkanPlugin extends Plugin {
     const s = this.settings;
     if (this.app.loadLocalStorage(NOTICE_KEY) === NOTICE_ID) return;
     this.app.saveLocalStorage(NOTICE_KEY, NOTICE_ID);
-    if (s.notices && (this.fresh || !hasHandsLook(s))) this.openNotice(this.fresh);
+    if (s.notices && (this.fresh || this.upgraded || !hasHandsLook(s))) this.openNotice(this.fresh);
   }
 
   openNotice(fresh = false) {
