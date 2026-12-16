@@ -13,6 +13,7 @@ import {
   breakQuotes,
   keepOwners,
   keptOf,
+  plainIndex,
   stripMarkers,
   type Attr,
   type InlineSpan,
@@ -279,18 +280,8 @@ export function rangePayload(r: ParseResult, from: number, to: number): ClipPayl
     else keys.push([i, i + 1, key]);
   }
   // A quote keeps its source when both its quotation marks are copied, a cited blockquote when its `[@key]` line is.
-  const placeOf = (pos: number) => {
-    let lo = 0;
-    let hi = st.map.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (st.map[mid] < pos) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo;
-  };
   const cites: Array<[number, string]> = [];
-  const cite = (a: number, b: number) => cites.push([placeOf(a), r.text.slice(a, b)]);
+  const cite = (a: number, b: number) => cites.push([plainIndex(st, a), r.text.slice(a, b)]);
   const quoteEnds = new Set<number>();
   // Spans never cross line boundaries, so any span with `to > from` starts at or after the start of the first line ending after `from`.
   const lineIdx = firstLineEndingAfter(r.lines, from);

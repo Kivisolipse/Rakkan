@@ -4,7 +4,7 @@
 
 import { parseLine, scanInline } from "./inline";
 import { blockLine, indexAt, Parser } from "./parse";
-import { rewriteLineDetailed, writeLine, type Char, type Owner } from "./rewrite";
+import { rewriteLine, writeLine, type Char, type Owner } from "./rewrite";
 import type { Attr, LineContext, ParseResult, Segment } from "./types";
 
 /**
@@ -463,19 +463,18 @@ function clarifyInline(r: ParseResult, q: QuoteRef, how: Clarification): Change 
     const src = content.slice(region.from, region.to);
     let out: string | null = null;
     try {
-      out =
-        rewriteLineDetailed(
-          src,
-          rctx,
-          (chars) => {
-            const first = chars.findIndex((c) => c.unit === open - shift);
-            if (first < 0) throw new Error("no such quote");
-            let last = first;
-            while (last + 1 < chars.length && chars[last + 1].unit === open - shift) last++;
-            chars.splice(first, last - first + 1, ...by.map((c) => ({ ...c, at: c.at - shift, ...(c.unit !== undefined ? { unit: c.unit - shift } : {}) })));
-          },
-          { units: true },
-        )?.text ?? null;
+      out = rewriteLine(
+        src,
+        rctx,
+        (chars) => {
+          const first = chars.findIndex((c) => c.unit === open - shift);
+          if (first < 0) throw new Error("no such quote");
+          let last = first;
+          while (last + 1 < chars.length && chars[last + 1].unit === open - shift) last++;
+          chars.splice(first, last - first + 1, ...by.map((c) => ({ ...c, at: c.at - shift, ...(c.unit !== undefined ? { unit: c.unit - shift } : {}) })));
+        },
+        { units: true },
+      );
     } catch {
       out = null;
     }

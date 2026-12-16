@@ -12,7 +12,7 @@ import { applyEdits, type TextEdit } from "./edits";
 import { signatureFamily, signatureLabel } from "./signature";
 import { stripMarkers, type Stripped } from "./strip";
 import type { Attr, Block, Claim, InlineSpan, ParseResult } from "./types";
-import { parse } from "./parse";
+import { indexAt, parse } from "./parse";
 
 export interface PlainOptions {
   /** Display name for a `[@key]` author, when known. */
@@ -92,17 +92,7 @@ function convert(text: string, fmt: Format): string {
   const r = parse(text);
   const edits: TextEdit[] = [];
 
-  const lineOf = (offset: number): number => {
-    let lo = 0;
-    let hi = r.lines.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (r.lines[mid].from <= offset) lo = mid;
-      else hi = mid - 1;
-    }
-    return lo;
-  };
-  const inCode = (offset: number) => r.lineContexts[lineOf(offset)]?.codeFence !== undefined;
+  const inCode = (offset: number) => r.lineContexts[indexAt(r.lines, offset, true)]?.codeFence !== undefined;
 
   const spanFor = new Map<number, InlineSpan>();
   const closeFor = new Map<number, InlineSpan>();
@@ -221,7 +211,7 @@ export interface PublishOptions {
   describe(attr: Attr, r: ParseResult): { cls: string; label: string } | null;
 }
 
-const html = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+const html = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
 
 /**
  * The note with its markers turned into HTML spans and divs, for a site that

@@ -2,7 +2,7 @@
 // imported font takes its place: the built-in lists name it, or it goes first
 // in a role's stack.
 
-import { PRESET_STACKS, ROLES, stackFamilies, type HandsRole, type PresetId, type Role } from "../cm6/hands";
+import { PRESET_STACKS, quoteCss, ROLES, splitStack, stackFamilies, type HandsRole, type PresetId, type Role } from "../cm6/hands";
 
 /** An open font of the built-in lists, as one file from its authors' own releases or the Google Fonts repository. */
 export interface OpenFont {
@@ -54,10 +54,7 @@ export function builtinFamily(family: string): boolean {
 
 /** Put a family first in a role's stack, before what the stack held, which keeps it no more; an empty stack takes the family alone, the built-in fonts of the note's language following it. */
 export function useFont(r: HandsRole, family: string) {
-  const rest = r.stack
-    .split(",")
-    .map((f) => f.trim())
-    .filter((f) => f && stackFamilies(f)[0] !== family);
+  const rest = splitStack(r.stack).filter((f) => stackFamilies(f)[0] !== family);
   // Always quoted: an installed font may share a generic family's name (FangSong, fangsong).
-  r.stack = [`"${family.replace(/["\\]/g, "\\$&")}"`, ...rest].join(", ");
+  r.stack = [quoteCss(family), ...rest].join(", ");
 }

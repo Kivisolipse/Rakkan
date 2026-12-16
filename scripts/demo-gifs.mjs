@@ -221,7 +221,7 @@ function gif(frames, out) {
     frames.forEach((f, i) => {
       const file = join(dir, `${String(i).padStart(4, "0")}.png`);
       writeFileSync(file, Buffer.from(f.png, "base64"));
-      list.push(`file '${file.replace(/\\/g, "/")}'`, `duration ${f.ms / 1000}`);
+      list.push(`file '${file.replaceAll("\\", "/")}'`, `duration ${f.ms / 1000}`);
     });
     // The concat demuxer keeps the last duration only when a file follows it.
     list.push(list.at(-2));

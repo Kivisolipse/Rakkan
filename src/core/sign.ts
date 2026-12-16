@@ -8,7 +8,7 @@
 import { keyFromName } from "./authors";
 import { indexAt, parse } from "./parse";
 import { carry } from "./pasteedits";
-import { atomicRanges, rewriteCodeLine, rewriteLineDetailed, type Char, type Owner } from "./rewrite";
+import { atomicRanges, rewriteCodeLine, rewriteLine, type Char, type Owner } from "./rewrite";
 import { stripMarkers, type Stripped } from "./strip";
 import { TASK_RE } from "./syntax";
 import type { Attr, ParseResult } from "./types";
@@ -249,15 +249,15 @@ export function signRevision(original: string, revised: string, key?: string, op
       quoted || mixed.has(n)
       ? null
       : ctx.mode === "prose"
-        ? rewriteLineDetailed(line, ctx, edit(ctx.prefix), { split: split.get(n), units: true })
+        ? rewriteLine(line, ctx, edit(ctx.prefix), { split: split.get(n), units: true })
         : ctx.mode === "code" && ctx.pair !== "quote" // sign leaves quotes to the person (reported as unmarked)
           ? rewriteCodeLine(line, ctx, edit(0))
           : null;
-    if (!done) {
+    if (done === null) {
       unmarked.push(n);
       continue;
     }
-    text += revised.slice(last, from) + done.text;
+    text += revised.slice(last, from) + done;
     last = to;
   }
   text += revised.slice(last);

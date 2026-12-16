@@ -6,6 +6,18 @@ export interface Stripped {
   map: number[];
 }
 
+/** The first character of the text without markers at or after source `offset`. */
+export function plainIndex(p: Stripped, offset: number): number {
+  let lo = 0;
+  let hi = p.map.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (p.map[mid] < offset) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 const BLANK_RE = /^\s*$/;
 
 /** First segment whose `to` is strictly greater than `pos`. */

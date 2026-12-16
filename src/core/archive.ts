@@ -44,7 +44,7 @@ export interface ArchivedNote {
 const ABOUT =
   "Rakkan authorship archive: the markers removed from these notes. With the Rakkan plugin installed, run “从署名存档恢复标记” (Restore markers from the authorship archive). A note changed since then cannot be restored.";
 
-const lf = (s: string) => s.replace(/\r\n/g, "\n");
+const lf = (s: string) => s.replaceAll("\r\n", "\n");
 
 /** The hash an archive entry keeps for this text. */
 export function plainHash(text: string): string {
