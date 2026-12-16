@@ -1471,6 +1471,7 @@ export class Parser {
       }
     }
 
+    const keepUnclosedFence = prevMeta.hasUnclosedFence && endOld < prevMeta.unclosedFenceLine;
     const meta: ParseMeta = {
       doc: newDoc,
       text: null,
@@ -1480,8 +1481,8 @@ export class Parser {
       lastContentLine: newLastContentLine,
       firstLineIsFrontmatterOpener: prevMeta.firstLineIsFrontmatterOpener,
       hasUnclosedBlock: false,
-      hasUnclosedFence: prevMeta.hasUnclosedFence,
-      unclosedFenceLine: prevMeta.hasUnclosedFence ? prevMeta.unclosedFenceLine + lineDelta : -1,
+      hasUnclosedFence: keepUnclosedFence,
+      unclosedFenceLine: keepUnclosedFence ? prevMeta.unclosedFenceLine + lineDelta : -1,
       structs,
       endStates,
       blockAttr,

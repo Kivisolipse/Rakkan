@@ -9,6 +9,8 @@ import {
   filterDeniedListing,
   hasContiguousSegments,
   isMarkdownPath,
+  isMarkdownTarget,
+  isWithinBase,
   normalizeDenyRules,
   normalizePathSegments,
   resolveCandidateRoots,
@@ -99,6 +101,41 @@ describe("mcp/policy createDenyChecker with symlinks and roots", () => {
   it("discovers directory roots from child server commandArgs", () => {
     const roots = resolveCandidateRoots(["mock-fs-mcp.mjs", "--flag", vaultDir], tmpDir);
     expect(roots).toContain(fs.realpathSync(vaultDir));
+  });
+
+  it("blocks symlink + .. traversal bypasses for existing and non-existent tails", () => {
+    const subDir = path.join(vaultDir, "private", "diary", "sub");
+    fs.mkdirSync(subDir, { recursive: true });
+    fs.writeFileSync(path.join(vaultDir, "private", "diary", "canary.md"), "diary canary");
+    fs.symlinkSync(subDir, path.join(vaultDir, "link-sub"));
+
+    const check = createDenyChecker(["private/diary"], { baseDirs: [vaultDir] });
+    expect(check(`${vaultDir}/link-sub/../canary.md`)).toBeTruthy();
+    expect(check("link-sub/../canary.md")).toBeTruthy();
+    expect(check(`${vaultDir}/link-sub/../new-file.md`)).toBeTruthy();
+    expect(check("link-sub/../new-file.md")).toBeTruthy();
+  });
+
+  it("detects extensionless symlinks pointing to Markdown notes via isMarkdownTarget", () => {
+    fs.symlinkSync(path.join(vaultDir, "public", "note.md"), path.join(vaultDir, "alias"));
+    fs.symlinkSync(path.join(vaultDir, "public", "note.md"), path.join(vaultDir, "alias-abs"));
+    fs.writeFileSync(path.join(vaultDir, "plain.txt"), "hello");
+    fs.symlinkSync(path.join(vaultDir, "plain.txt"), path.join(vaultDir, "txt-alias"));
+
+    expect(isMarkdownTarget("alias", [vaultDir])).toBe(true);
+    expect(isMarkdownTarget(path.join(vaultDir, "alias-abs"), [vaultDir])).toBe(true);
+    expect(isMarkdownTarget("txt-alias", [vaultDir])).toBe(false);
+  });
+
+  it("handles ..draft.md and case-insensitive matching in isWithinBase", () => {
+    expect(isWithinBase("/vault", "/vault/..draft.md", false)).toBe(true);
+    expect(isWithinBase("/vault", "/vault/..draft.md", true)).toBe(true);
+    expect(isWithinBase("/vault", "/vault/..", false)).toBe(false);
+    expect(isWithinBase("/vault", "/vault/..", true)).toBe(false);
+    expect(isWithinBase("/vault", "/vault-other/note.md", false)).toBe(false);
+    expect(isWithinBase("/vault", "/vault-other/note.md", true)).toBe(false);
+    expect(isWithinBase("/Vault", "/vault/note.md", true)).toBe(true);
+    expect(isWithinBase("/Vault", "/vault/note.md", false)).toBe(false);
   });
 
   it("fails closed on symlink loops", () => {

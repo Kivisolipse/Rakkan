@@ -149,6 +149,36 @@ describe("mcp/server optimizations", () => {
     vi.mocked(parseModule.parse).mockClear();
     expect(humanLost(origParsed, revParsed, origStripped, revStripped)).toBe(5);
     expect(vi.mocked(parseModule.parse)).toHaveBeenCalledTimes(0);
+
+    const wrapped = parse("&&Human words&&[@gpt-5] and &&ai words&&[@gpt-5].");
+    expect(humanLost(origParsed, wrapped, origStripped, undefined, false)).toBe(0);
+    expect(humanLost(origParsed, wrapped, origStripped, undefined, true)).toBe(10);
+  });
+
+  it("does not trigger an unhandled rejection when loadBook rejects and readNote fails in rakkan_sign", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const handlers = createHandlers({
+        readNote: () => Promise.reject(new Error("read failed")),
+        writeNote: async () => {},
+        loadBook: () => Promise.reject(new Error("book failed")),
+      });
+
+      await expect(
+        handlers.rakkan_sign({
+          path: "note.md",
+          model: "claude-opus-5-5",
+          edits: [{ oldText: "a", newText: "b" }],
+        }),
+      ).rejects.toThrow("read failed");
+
+      await new Promise((r) => setTimeout(r, 10));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
   });
 
   it("issues readNote and loadBook concurrently in the same tick for rakkan_lint", async () => {

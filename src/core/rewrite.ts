@@ -568,11 +568,15 @@ export function keepOwners(
 ): { changes: TextChange[]; failed: number[] } {
   const len = change.insert.length;
   const shift = len - (change.to - change.from);
-  const prevFromLine = previous.lines[lineIndex(previous, change.from)];
+  const prevFromIdx = lineIndex(previous, change.from);
+  const prevFromLine = previous.lines[prevFromIdx];
   const prevToLine = previous.lines[lineIndex(previous, change.to)];
   const scopeFrom = prevFromLine ? prevFromLine.from : 0;
   const scopeTo = prevToLine ? prevToLine.to : 0;
-  const claimCites = new Set(sliceByFrom(previous.claims, scopeFrom, scopeTo).map((c) => c.cite.from));
+  let k = prevFromIdx;
+  while (k > 0 && /^[ \t]*>/.test(sliceResult(previous, previous.lines[k - 1].from, previous.lines[k - 1].to))) k--;
+  const claimScopeFrom = previous.lines[k] ? previous.lines[k].from : 0;
+  const claimCites = new Set(sliceByFrom(previous.claims, claimScopeFrom, scopeTo).map((c) => c.cite.from));
   // A quote or a claim is written out as it is: an island in it stays part of it while both its markers do.
   const units = quoteUnitsIn(previous, scopeFrom, scopeTo);
   const touched = (a: number, b: number) => (change.from === change.to ? a < change.from && change.from < b : change.from < b && a < change.to);

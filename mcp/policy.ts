@@ -113,69 +113,116 @@ export function resolveCandidateRoots(commandArgs: string[], cwd: string = proce
   return roots;
 }
 
+function joinRaw(base: string, rel: string): string {
+  const b = base.endsWith(path.sep) || base.endsWith("/") ? base : base + path.sep;
+  return b + rel;
+}
+
+const SEP_RE = path.sep === "\\" ? /[\\/]+/ : /\/+/;
+
 /**
  * Resolve symlinks for `targetPath`, even when the final file or intermediate
  * subdirectories do not exist yet, or when encountering a dangling symlink.
+ * Resolves symlinks left-to-right without lexically collapsing `..` beforehand.
  */
 export function resolveRealPath(targetPath: string, maxHops = 40): string {
-  const abs = path.resolve(targetPath);
+  const raw = path.isAbsolute(targetPath) ? targetPath : joinRaw(process.cwd(), targetPath);
   try {
-    return fs.realpathSync(abs);
+    return fs.realpathSync(raw);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code;
     if (code === "ELOOP") throw err;
     if (code !== "ENOENT" && code !== "ENOTDIR") throw err;
   }
 
-  // Walk up until we find an existing path or symlink.
-  const tail: string[] = [];
-  let cur = abs;
-  while (true) {
+  // Resolve segments left-to-right so `symlink/..` resolves `symlink` before applying `..`.
+  const parsed = path.parse(raw);
+  let cur = parsed.root;
+  try {
+    cur = fs.realpathSync(cur);
+  } catch {
+    // Keep parsed root if realpath fails.
+  }
+
+  const stack = raw.slice(parsed.root.length).split(SEP_RE).reverse();
+  let hops = maxHops;
+
+  while (stack.length > 0) {
+    const seg = stack.pop()!;
+    if (!seg || seg === ".") continue;
+    if (seg === "..") {
+      cur = path.dirname(cur);
+      continue;
+    }
+
+    const next = path.join(cur, seg);
     let lstat: fs.Stats | null = null;
     try {
-      lstat = fs.lstatSync(cur);
+      lstat = fs.lstatSync(next);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
       if (code === "ENOENT" || code === "ENOTDIR") {
-        const parent = path.dirname(cur);
-        if (parent === cur) {
-          // Reached filesystem root without finding anything.
-          return path.resolve(cur, ...tail.reverse());
-        }
-        tail.push(path.basename(cur));
-        cur = parent;
+        cur = next;
         continue;
       }
       throw err;
     }
 
     if (lstat.isSymbolicLink()) {
-      if (maxHops <= 0) {
+      if (hops <= 0) {
         const loopErr = new Error(`Too many symbolic links while resolving ${targetPath}`) as NodeJS.ErrnoException;
         loopErr.code = "ELOOP";
         throw loopErr;
       }
-      const linkTarget = fs.readlinkSync(cur);
-      const nextBase = path.resolve(path.dirname(cur), linkTarget);
-      const combined = tail.length > 0 ? path.join(nextBase, ...tail.reverse()) : nextBase;
-      return resolveRealPath(combined, maxHops - 1);
+      hops--;
+      const linkTarget = fs.readlinkSync(next);
+      let rest: string;
+      if (path.isAbsolute(linkTarget)) {
+        const linkParsed = path.parse(linkTarget);
+        cur = linkParsed.root;
+        try {
+          cur = fs.realpathSync(cur);
+        } catch {
+          // Keep parsed root if realpath fails.
+        }
+        rest = linkTarget.slice(linkParsed.root.length);
+      } else {
+        rest = linkTarget;
+      }
+      const targetSegs = rest.split(SEP_RE);
+      for (let i = targetSegs.length - 1; i >= 0; i--) {
+        stack.push(targetSegs[i]);
+      }
+      continue;
     }
 
-    const realAncestor = fs.realpathSync(cur);
-    return tail.length > 0 ? path.join(realAncestor, ...tail.reverse()) : realAncestor;
+    cur = next;
   }
+
+  return cur;
 }
 
-function isWithinBase(base: string, target: string, caseInsensitive: boolean): boolean {
-  const rel = path.relative(base, target);
-  if (rel === "") return true;
-  if (rel.startsWith("..") || path.isAbsolute(rel)) return false;
+export function isWithinBase(base: string, target: string, caseInsensitive: boolean): boolean {
   if (caseInsensitive) {
-    const normBase = base.replace(/\\/g, "/").toLowerCase();
-    const normTarget = target.replace(/\\/g, "/").toLowerCase();
+    const normBase = path.resolve(base).replace(/\\/g, "/").toLowerCase();
+    const normTarget = path.resolve(target).replace(/\\/g, "/").toLowerCase();
     return normTarget === normBase || normTarget.startsWith(normBase.endsWith("/") ? normBase : normBase + "/");
   }
-  return true;
+  const rel = path.relative(base, target);
+  return rel === "" || (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel));
+}
+
+function relativeToBase(base: string, target: string, caseInsensitive: boolean): string {
+  if (caseInsensitive) {
+    const normBase = path.resolve(base).replace(/\\/g, "/");
+    const normTarget = path.resolve(target).replace(/\\/g, "/");
+    const prefix = normBase.endsWith("/") ? normBase : normBase + "/";
+    if (normTarget.toLowerCase() === normBase.toLowerCase()) return "";
+    if (normTarget.toLowerCase().startsWith(prefix.toLowerCase())) {
+      return normTarget.slice(prefix.length);
+    }
+  }
+  return path.relative(base, target);
 }
 
 /**
@@ -218,48 +265,57 @@ export function createDenyChecker(denyDirs: string[], options: DenyCheckerOption
       if (path.isAbsolute(inputPath)) {
         const normAbs = path.resolve(inputPath);
         const resolved = resolveRealPath(inputPath);
+        const lexicalResolved = resolveRealPath(normAbs);
+        const resolvedCandidates = lexicalResolved === resolved ? [resolved] : [resolved, lexicalResolved];
         let checkedWithinBase = false;
         for (const base of baseDirs) {
           const rawInBase = isWithinBase(base, normAbs, caseInsensitive);
-          const realInBase = isWithinBase(base, resolved, caseInsensitive);
           if (rawInBase) {
             checkedWithinBase = true;
-            const relHit = matchPath(path.relative(base, normAbs));
+            const relHit = matchPath(relativeToBase(base, normAbs, caseInsensitive));
             if (relHit) return formatDeny(relHit);
           }
-          if (realInBase) {
-            checkedWithinBase = true;
-            const relHit = matchPath(path.relative(base, resolved));
-            if (relHit) return formatDeny(relHit);
-          } else if (rawInBase) {
-            // Symlink inside base escaped outside base: inspect full resolved path.
-            const escapedHit = matchPath(resolved);
-            if (escapedHit) return formatDeny(escapedHit);
+          for (const target of resolvedCandidates) {
+            const realInBase = isWithinBase(base, target, caseInsensitive);
+            if (realInBase) {
+              checkedWithinBase = true;
+              const relHit = matchPath(relativeToBase(base, target, caseInsensitive));
+              if (relHit) return formatDeny(relHit);
+            } else if (rawInBase) {
+              // Symlink inside base escaped outside base: inspect full resolved path.
+              const escapedHit = matchPath(target);
+              if (escapedHit) return formatDeny(escapedHit);
+            }
           }
         }
         if (!checkedWithinBase) {
           const directHit = matchPath(inputPath);
           if (directHit) return formatDeny(directHit);
-          const absHit = matchPath(resolved);
-          if (absHit) return formatDeny(absHit);
+          for (const target of resolvedCandidates) {
+            const absHit = matchPath(target);
+            if (absHit) return formatDeny(absHit);
+          }
         }
       } else {
         // 1. Check the normalized raw relative path directly (catches non-existent paths, dot segments, backslashes).
         const directHit = matchPath(inputPath);
         if (directHit) return formatDeny(directHit);
 
-        // 2. Resolve symlinks against candidate roots.
+        // 2. Resolve symlinks against candidate roots (both uncollapsed and lexically collapsed).
         for (const base of baseDirs) {
-          const candidate = path.resolve(base, inputPath);
-          const resolved = resolveRealPath(candidate);
-          if (isWithinBase(base, resolved, caseInsensitive)) {
-            const rel = path.relative(base, resolved);
-            const relHit = matchPath(rel);
-            if (relHit) return formatDeny(relHit);
-          } else {
-            // Symlink escaped the root directory: inspect full resolved path.
-            const escapedHit = matchPath(resolved);
-            if (escapedHit) return formatDeny(escapedHit);
+          const rawResolved = resolveRealPath(joinRaw(base, inputPath));
+          const lexicalResolved = resolveRealPath(path.resolve(base, inputPath));
+          const candidates = lexicalResolved === rawResolved ? [rawResolved] : [rawResolved, lexicalResolved];
+          for (const resolved of candidates) {
+            if (isWithinBase(base, resolved, caseInsensitive)) {
+              const rel = relativeToBase(base, resolved, caseInsensitive);
+              const relHit = matchPath(rel);
+              if (relHit) return formatDeny(relHit);
+            } else {
+              // Symlink escaped the root directory: inspect full resolved path.
+              const escapedHit = matchPath(resolved);
+              if (escapedHit) return formatDeny(escapedHit);
+            }
           }
         }
       }
@@ -354,6 +410,25 @@ export function classifyMutatingTool(name: string): MutatingToolKind {
 
 export function isMarkdownPath(p: string): boolean {
   return /\.(md|markdown|mdx)$/i.test(p.trim());
+}
+
+/**
+ * Check whether `inputPath` or any of its symlink-resolved targets (against `baseDirs`)
+ * points to a Markdown note.
+ */
+export function isMarkdownTarget(inputPath: string, baseDirs: string[] = [process.cwd()]): boolean {
+  if (isMarkdownPath(inputPath)) return true;
+  if (path.isAbsolute(inputPath)) {
+    if (isMarkdownPath(resolveRealPath(inputPath))) return true;
+    if (isMarkdownPath(resolveRealPath(path.resolve(inputPath)))) return true;
+    return false;
+  }
+  const roots = baseDirs.length > 0 ? baseDirs : [process.cwd()];
+  for (const base of roots) {
+    if (isMarkdownPath(resolveRealPath(joinRaw(base, inputPath)))) return true;
+    if (isMarkdownPath(resolveRealPath(path.resolve(base, inputPath)))) return true;
+  }
+  return false;
 }
 
 export function isNotFoundError(err: unknown): boolean {

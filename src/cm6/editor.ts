@@ -123,18 +123,6 @@ function firstLineEndingAfter(lines: ParseResult["lines"], pos: number): number 
   return lo;
 }
 
-/** First span that starts at or after `pos`. */
-function firstSpanStartingAt(spans: InlineSpan[], pos: number): number {
-  let lo = 0;
-  let hi = spans.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (spans[mid].from < pos) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
-
 // ── Decorations ─────────────────────────────────────────────────────────
 
 const markCache = new Map<string, Decoration>();
@@ -286,7 +274,7 @@ export function rangePayload(r: ParseResult, from: number, to: number): ClipPayl
   // Spans never cross line boundaries, so any span with `to > from` starts at or after the start of the first line ending after `from`.
   const lineIdx = firstLineEndingAfter(r.lines, from);
   if (lineIdx < r.lines.length) {
-    const spanStart = firstSpanStartingAt(r.spans, r.lines[lineIdx].from);
+    const spanStart = firstSpan(r.spans, r.lines[lineIdx].from);
     for (let i = spanStart; i < r.spans.length; i++) {
       const q = r.spans[i];
       if (q.from >= to) break;
