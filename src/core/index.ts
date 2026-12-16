@@ -28,6 +28,6 @@ export type { Section } from "./sections";
 export { lint } from "./lint";
 export type { LintCode, LintIssue } from "./lint";
 export { signRevision } from "./sign";
-export type { Rejected, Signed } from "./sign";
+export type { Rejected, Signed, SignRevisionOptions } from "./sign";
 export { clarifications, clarifyOptions, clarifyQuote, insertQuote, nextMixedQuote, quoteAt, quotesOf } from "./clarify";
 export type { Clarification, ClarifyOptions, ClarifyRefusal, QuoteRef } from "./clarify";
