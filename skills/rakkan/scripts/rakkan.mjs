@@ -1723,34 +1723,31 @@ function active(a, type) {
 function lint(r, authors = {}, extra = []) {
   const issues = r.diagnostics.map((d) => ({ ...d }));
   const reported = (from) => r.diagnostics.some((d) => from >= d.from && from < d.to);
+  const content = (i) => r.text.slice(r.lines[i].from + r.lineContexts[i].prefix, r.lines[i].to);
+  const ends = (i) => r.lineContexts[i].mode === "other" || /^[ \t]*$|^ {0,3}(?:#{1,6}(?:[ \t]|$)|[-*+][ \t]|\d{1,9}[.)][ \t]|>)/.test(content(i));
+  let nextCodeSpanLine = 0;
   for (let i = 0; i < r.lines.length; i++) {
     const c = r.lineContexts[i];
     if (c.mode === "other") continue;
-    const from = r.lines[i].from + c.prefix;
-    const scan = scanInline(r.text.slice(from, r.lines[i].to), {
+    const lineFrom = r.lines[i].from + c.prefix;
+    const text = r.text.slice(lineFrom, r.lines[i].to);
+    const scan = scanInline(text, {
       ampLen: c.ampLen,
       atLen: c.atLen,
       prose: c.mode === "prose",
       inComment: c.inComment
     });
     for (const t2 of scan.tokens) {
-      const pos = from + t2.from;
+      const pos = lineFrom + t2.from;
       const seg = r.segments[indexAt(r.segments, pos)];
       if (!seg || seg.role === "mark" || reported(pos)) continue;
-      const at = { from: pos, to: from + t2.to, line: i, vars: { mark: r.text.slice(pos, from + t2.to) } };
+      const at = { from: pos, to: lineFrom + t2.to, line: i, vars: { mark: r.text.slice(pos, lineFrom + t2.to) } };
       if (active(seg.attr, t2.type)) issues.push({ ...at, code: "unpaired-marker", message: "{mark} \u5728\u8FD9\u4E00\u884C\u6CA1\u6709\u914D\u5BF9\uFF0C\u6309\u539F\u6837\u663E\u793A" });
       else if (seg.attr.kind === "ai") issues.push({ ...at, code: "inert-marker", message: "AI \u6587\u5B57\u91CC\u7684 {mark} \u4E0D\u662F\u6807\u8BB0\uFF0C\u6309\u539F\u6837\u663E\u793A" });
       else if (seg.attr.explicit) issues.push({ ...at, code: "inert-marker", message: "\u539F\u521B\u5C9B\u91CC\u7684 {mark} \u4E0D\u662F\u6807\u8BB0\uFF0C\u6309\u539F\u6837\u663E\u793A" });
       else issues.push({ ...at, code: "inert-marker", message: "{mark} \u53EA\u5728 AI \u6587\u5B57\u548C\u5F15\u7528\u91CC\u6807\u51FA\u4EBA\u5199\u7684\u5B57\uFF0C\u8FD9\u91CC\u6309\u539F\u6837\u663E\u793A" });
     }
-  }
-  const content = (i) => r.text.slice(r.lines[i].from + r.lineContexts[i].prefix, r.lines[i].to);
-  const ends = (i) => r.lineContexts[i].mode === "other" || /^[ \t]*$|^ {0,3}(?:#{1,6}(?:[ \t]|$)|[-*+][ \t]|\d{1,9}[.)][ \t]|>)/.test(content(i));
-  for (let i = 0; i < r.lines.length; i++) {
-    const c = r.lineContexts[i];
-    if (c.mode === "other") continue;
-    const text = content(i);
-    const scan = scanInline(text, { ampLen: c.ampLen, atLen: c.atLen, prose: c.mode === "prose", inComment: c.inComment });
+    if (i < nextCodeSpanLine || !text.includes("`")) continue;
     const run = /`+/g;
     for (let m = run.exec(text); m; m = run.exec(text)) {
       const at = m.index;
@@ -1763,7 +1760,7 @@ function lint(r, authors = {}, extra = []) {
         }
       }
       if (close < 0) continue;
-      const from = r.lines[i].from + c.prefix + at;
+      const from = lineFrom + at;
       issues.push({
         from,
         to: from + m[0].length,
@@ -1771,7 +1768,7 @@ function lint(r, authors = {}, extra = []) {
         code: "split-code-span",
         message: "\u8FD9\u6BB5\u4EE3\u7801\u8DE8\u4E86\u884C\uFF1ARakkan \u4E00\u884C\u4E00\u884C\u8BFB\uFF0C\u770B\u4E0D\u5230\u5B83\uFF0C\u91CC\u9762\u7684\u6807\u8BB0\u7167\u6837\u751F\u6548\u3002\u628A\u5B83\u5199\u5728\u4E00\u884C\u91CC"
       });
-      i = close - 1;
+      nextCodeSpanLine = close;
       break;
     }
   }
@@ -1804,11 +1801,13 @@ function whoOf(a, r) {
 function attrAt(r, pos) {
   return r.segments[indexAt(r.segments, pos)]?.attr;
 }
-function signRevision(original, revised, key) {
-  const before = parse(original);
-  const after = parse(revised);
-  const a = stripMarkers(before);
-  const b = stripMarkers(after);
+function signRevision(original, revised, key, options) {
+  const hasBefore = options?.before?.text === original;
+  const hasAfter = options?.after?.text === revised;
+  const before = hasBefore ? options.before : parse(original);
+  const after = hasAfter ? options.after : parse(revised);
+  const a = (hasBefore || !options?.before) && options?.beforeStripped ? options.beforeStripped : stripMarkers(before);
+  const b = (hasAfter || !options?.after) && options?.afterStripped ? options.afterStripped : stripMarkers(after);
   const whos = /* @__PURE__ */ new Map([
     ["H", { owner: "human" }],
     ["A", key ? { owner: "ai", key } : { owner: "ai" }]

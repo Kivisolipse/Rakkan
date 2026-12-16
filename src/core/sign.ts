@@ -73,16 +73,25 @@ function attrAt(r: ParseResult, pos: number): Attr | undefined {
   return r.segments[indexAt(r.segments, pos)]?.attr;
 }
 
+export interface SignRevisionOptions {
+  before?: ParseResult;
+  after?: ParseResult;
+  beforeStripped?: Stripped;
+  afterStripped?: Stripped;
+}
+
 /**
  * Mark what `revised` changed in `original` as written by the model `key`
  * (unnamed without one). Lines that need no new marks are left exactly as the
  * revision wrote them.
  */
-export function signRevision(original: string, revised: string, key?: string): Signed {
-  const before = parse(original);
-  const after = parse(revised);
-  const a = stripMarkers(before);
-  const b = stripMarkers(after);
+export function signRevision(original: string, revised: string, key?: string, options?: SignRevisionOptions): Signed {
+  const hasBefore = options?.before?.text === original;
+  const hasAfter = options?.after?.text === revised;
+  const before = hasBefore ? options.before! : parse(original);
+  const after = hasAfter ? options.after! : parse(revised);
+  const a = (hasBefore || !options?.before) && options?.beforeStripped ? options.beforeStripped : stripMarkers(before);
+  const b = (hasAfter || !options?.after) && options?.afterStripped ? options.afterStripped : stripMarkers(after);
 
   // The diff carries one character per owner: H for plain human text, A for the change, the rest made up here.
   const whos = new Map<string, Who>([
