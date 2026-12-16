@@ -1,4 +1,4 @@
-import { rewriteLine, writeLine, type Char, type Owner } from "./rewrite";
+import { rewriteLineDetailed, writeLine, type Char, type Owner } from "./rewrite";
 import type { Stripped } from "./strip";
 import type { LineContext } from "./types";
 
@@ -48,30 +48,16 @@ export function looseRegex(text: string, flags = "gi"): RegExp {
   return new RegExp(looseRegexSource(text), flags);
 }
 
-/** Where a precompiled regex occurs in `text`, up to `limit` hits. */
-export function findWithRegex(text: string, re: RegExp, limit = 1000): Array<{ from: number; to: number }> {
-  if (limit <= 0) return [];
-  const hits: Array<{ from: number; to: number }> = [];
-  if (!re.global) {
-    const m = re.exec(text);
-    if (m) hits.push({ from: m.index, to: m.index + m[0].length });
-    return hits;
-  }
-  re.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while (hits.length < limit && (m = re.exec(text)) !== null) {
-    hits.push({ from: m.index, to: m.index + m[0].length });
-    if (m[0].length === 0) re.lastIndex++;
-  }
-  re.lastIndex = 0;
-  return hits;
-}
-
 /** Where `query` occurs in `text`, ignoring formatting and case. */
 export function findLoose(text: string, query: string, limit = 1000): Array<{ from: number; to: number }> {
   const q = query.trim();
   if (!q) return [];
-  return findWithRegex(text, looseRegex(q), limit);
+  const hits: Array<{ from: number; to: number }> = [];
+  for (const m of text.matchAll(looseRegex(q))) {
+    hits.push({ from: m.index, to: m.index + m[0].length });
+    if (hits.length >= limit) break;
+  }
+  return hits;
 }
 
 /** A hit: its range in the source, and in the text without markers. */
@@ -95,7 +81,7 @@ export function findPlain(p: Stripped, query: string, limit = 1000): PlainHit[] 
  */
 export function replaceKeepingOwners(line: string, ctx: LineContext, ranges: ReadonlyArray<{ from: number; to: number }>, text: string): string | null {
   const got: { chars?: Char[] } = {};
-  rewriteLine(line, ctx, (chars) => (got.chars = chars.map((c) => ({ ...c }))));
+  rewriteLineDetailed(line, ctx, (chars) => (got.chars = chars.map((c) => ({ ...c }))));
   const chars = got.chars;
   if (!chars || chars.some((c) => c.fixed)) return null;
   const typed = Array.from(text, (ch): { ch: string; owner: Owner } => ({ ch, owner: "human" }));

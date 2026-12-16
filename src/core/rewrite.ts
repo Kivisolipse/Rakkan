@@ -3,7 +3,6 @@
 // the fewest inline markers, so adjacent islands merge and empty ones vanish.
 
 import { parseLine, scanInline, type Range } from "./inline";
-import { indexAt, sliceResult } from "./parse";
 import { isTableRow, LEADER_RE, lineSyntax } from "./syntax";
 import type { Attr, LineContext, ParseResult, Segment } from "./types";
 
@@ -265,6 +264,20 @@ export function setOwner(line: string, ctx: LineContext, from: number, to: numbe
   });
 }
 
+/**
+ * Rewrite a line after changing ownership with `edit`. Atomic ranges touched
+ * by a change take the changed owner as a whole.
+ */
+export function rewriteLine(line: string, ctx: LineContext, edit: (chars: Char[]) => void): string | null {
+  return rewriteLineDetailed(line, ctx, edit)?.text ?? null;
+}
+
+export interface Rewritten {
+  text: string;
+  /** Offset in the new line of every visible character, by its offset in the old line. */
+  map: Map<number, number>;
+}
+
 export interface RewriteOptions {
   /** Atoms, by where they start in the line's content, that keep each character's owner instead. */
   split?: ReadonlySet<number>;
@@ -323,33 +336,7 @@ function atomGroups(content: string, chars: Char[]): Char[][] {
   return groups;
 }
 
-/**
- * Try serializing `chars` across the four `[escape, spacesInside]` passes in order,
- * returning the first output that re-parses with the same ownership signature, or null.
- */
-function trySerialize(chars: Char[], baseOwner: Owner, ctx: LineContext, units: boolean): string | null {
-  const want = signature(chars);
-  for (const [escape, spacesInside] of [
-    [false, false],
-    [true, false],
-    [false, true],
-    [true, true],
-  ]) {
-    const { text: out, added } = serialize(chars, baseOwner, escape, undefined, spacesInside);
-    const check = ownersOf(out, ctx, false, units);
-    if (!check) continue;
-    // Escaping adds backslashes; the comparison leaves them out.
-    const visible = check.filter((c) => !added.has(c.at));
-    if (signature(visible) === want) return out;
-  }
-  return null;
-}
-
-/**
- * Rewrite a line after changing ownership with `edit`. Atomic ranges touched
- * by a change take the changed owner as a whole.
- */
-export function rewriteLine(line: string, ctx: LineContext, edit: (chars: Char[]) => void, opts: RewriteOptions = {}): string | null {
+export function rewriteLineDetailed(line: string, ctx: LineContext, edit: (chars: Char[]) => void, opts: RewriteOptions = {}): Rewritten | null {
   if (ctx.mode !== "prose" || ctx.pair === "quote") return null;
   const { split, units = false, person = false } = opts;
   const prefix = line.slice(0, ctx.prefix);
@@ -401,8 +388,25 @@ export function rewriteLine(line: string, ctx: LineContext, edit: (chars: Char[]
   joinWhitespace(chars, baseOwner);
   unify(chars);
 
-  const out = trySerialize(chars, baseOwner, ctx, units);
-  return out === null ? null : prefix + out;
+  const want = signature(chars);
+  for (const [escape, spacesInside] of [
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true],
+  ]) {
+    const { text: out, added } = serialize(chars, baseOwner, escape, undefined, spacesInside);
+    const check = ownersOf(out, ctx, false, units);
+    if (!check) continue;
+    // Escaping adds backslashes; the comparison leaves them out.
+    const visible = check.filter((c) => !added.has(c.at));
+    if (signature(visible) === want) {
+      const map = new Map<number, number>();
+      chars.forEach((c, i) => map.set(c.at + ctx.prefix, visible[i].at + ctx.prefix));
+      return { text: prefix + out, map };
+    }
+  }
+  return null;
 }
 
 /**
@@ -415,8 +419,21 @@ export function writeLine(prefix: string, given: ReadonlyArray<{ ch: string; own
   const baseOwner: Owner = ctx.pair === "ai-block" ? "ai" : "human";
   keepSyntaxOutside(chars, content, baseOwner);
   joinWhitespace(chars, baseOwner);
-  const out = trySerialize(chars, baseOwner, { ...ctx, prefix: 0 }, true);
-  return out === null ? null : prefix + out;
+  const want = signature(chars);
+  const lineCtx = { ...ctx, prefix: 0 };
+  for (const [escape, spacesInside] of [
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true],
+  ]) {
+    const { text: out, added } = serialize(chars, baseOwner, escape, undefined, spacesInside);
+    const check = ownersOf(out, lineCtx, false, true);
+    if (!check) continue;
+    const visible = check.filter((c) => !added.has(c.at));
+    if (signature(visible) === want) return prefix + out;
+  }
+  return null;
 }
 
 /** Smallest single replacement turning `a` into `b`. */
@@ -505,8 +522,15 @@ export function keptOf(a: Attr): Kept {
 
 /** The segment holding `pos`, if any. */
 function segmentAt(r: ParseResult, pos: number): Segment | undefined {
-  const idx = indexAt(r.segments, pos);
-  return idx < 0 ? undefined : r.segments[idx];
+  let lo = 0;
+  let hi = r.segments.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (r.segments[mid].from <= pos) lo = mid;
+    else hi = mid - 1;
+  }
+  const s = r.segments[lo];
+  return s && s.from <= pos && pos < s.to ? s : undefined;
 }
 
 /** The line holding `pos`. */
@@ -521,25 +545,10 @@ function lineIndex(r: ParseResult, pos: number): number {
   return lo;
 }
 
-function sliceByFrom<T extends { from: number }>(items: ReadonlyArray<T>, from: number, to: number): T[] {
-  let lo = 0;
-  let hi = items.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (items[mid].from < from) lo = mid + 1;
-    else hi = mid;
-  }
-  const out: T[] = [];
-  for (let i = lo; i < items.length && items[i].from <= to; i++) out.push(items[i]);
-  return out;
-}
-
-/** Inline quotes and inline claims overlapping `[from, to]`. */
-function quoteUnitsIn(r: ParseResult, from: number, to: number) {
-  const claims = sliceByFrom(r.claims, from, to)
-    .filter((c) => c.cite.from === c.to + 1)
-    .map((c) => ({ from: c.from - 1, contentFrom: c.from, contentTo: c.to, to: c.cite.to }));
-  return [...sliceByFrom(r.spans, from, to).filter((s) => s.type === "quote"), ...claims];
+/** The quotes written within a line, a person's and a model's (one quotation mark on each side, then the `[@key]`). */
+function quoteUnits(r: ParseResult): Array<{ from: number; contentFrom: number; contentTo: number; to: number }> {
+  const claims = r.claims.filter((c) => c.cite.from === c.to + 1).map((c) => ({ from: c.from - 1, contentFrom: c.from, contentTo: c.to, to: c.cite.to }));
+  return [...r.spans.filter((s) => s.type === "quote"), ...claims];
 }
 
 /** AI characters without a key take the key of AI characters right after them. */
@@ -568,20 +577,12 @@ export function keepOwners(
 ): { changes: TextChange[]; failed: number[] } {
   const len = change.insert.length;
   const shift = len - (change.to - change.from);
-  const prevFromIdx = lineIndex(previous, change.from);
-  const prevFromLine = previous.lines[prevFromIdx];
-  const prevToLine = previous.lines[lineIndex(previous, change.to)];
-  const scopeFrom = prevFromLine ? prevFromLine.from : 0;
-  const scopeTo = prevToLine ? prevToLine.to : 0;
-  let k = prevFromIdx;
-  while (k > 0 && /^[ \t]*>/.test(sliceResult(previous, previous.lines[k - 1].from, previous.lines[k - 1].to))) k--;
-  const claimScopeFrom = previous.lines[k] ? previous.lines[k].from : 0;
-  const claimCites = new Set(sliceByFrom(previous.claims, claimScopeFrom, scopeTo).map((c) => c.cite.from));
+  const claimCites = new Set(previous.claims.map((c) => c.cite.from));
   // A quote or a claim is written out as it is: an island in it stays part of it while both its markers do.
-  const units = quoteUnitsIn(previous, scopeFrom, scopeTo);
+  const units = quoteUnits(previous);
   const touched = (a: number, b: number) => (change.from === change.to ? a < change.from && change.from < b : change.from < b && a < change.to);
   const held = new Set<number>();
-  for (const s of sliceByFrom(previous.spans, scopeFrom, scopeTo)) {
+  for (const s of previous.spans) {
     if (s.type !== "marker" || !units.some((u) => u.contentFrom <= s.from && s.to <= u.contentTo)) continue;
     if (touched(s.from, s.contentFrom) || touched(s.contentTo, s.to)) continue;
     for (const [a, b] of [[s.from, s.contentFrom], [s.contentTo, s.to]]) for (let k = a; k < b; k++) held.add(k);
@@ -594,7 +595,7 @@ export function keepOwners(
     const lineCtx = after.lineContexts[n];
     const quoted = lineCtx.pair === "quote";
     const ctx: LineContext = quoted ? { ...lineCtx, base: { kind: "ai", explicit: false }, pair: "ai-block" } : lineCtx;
-    const text = sliceResult(after, line.from, line.to);
+    const text = after.text.slice(line.from, line.to);
     let bare = text.slice(0, ctx.prefix);
     const at: number[] = []; // offset in the bare line's content → position in `after`
     const want = new Map<number, Kept>();
@@ -618,7 +619,7 @@ export function keepOwners(
         } else if (s) want.set(p, keptOf(s.attr));
       }
       at.push(p);
-      bare += text[p - line.from];
+      bare += after.text[p];
     }
     if (!ok) {
       failed.push(n);
@@ -642,8 +643,8 @@ export function keepOwners(
     // AI text without a key right before AI text with one can't be written (`&&a&&&&b&&[@k]` is no span):
     // it takes the key, as when the text between two spans goes.
     const res =
-      rewriteLine(bare, ctx, edit, { units: true, person: opts.person }) ??
-      rewriteLine(
+      rewriteLineDetailed(bare, ctx, edit, { units: true, person: opts.person }) ??
+      rewriteLineDetailed(
         bare,
         ctx,
         (chars) => {
@@ -652,11 +653,11 @@ export function keepOwners(
         },
         { units: true, person: opts.person },
       );
-    if (res === null) {
+    if (!res) {
       failed.push(n);
       continue;
     }
-    for (const e of diffChanges(text, res)) changes.push({ from: line.from + e.from, to: line.from + e.to, insert: e.insert });
+    for (const e of diffChanges(text, res.text)) changes.push({ from: line.from + e.from, to: line.from + e.to, insert: e.insert });
   }
   return { changes, failed };
 }
@@ -678,21 +679,18 @@ export function breakQuotes(r: ParseResult, change: TextChange, owners: Readonly
   let own = owners.slice();
   if (!insert.includes("\n")) return { change, owners: own };
   // An island in a quote is written out with it, so it closes and opens again the same way.
-  const line = r.lines[lineIndex(r, from)];
-  const scopeFrom = line ? line.from : 0;
-  const scopeTo = line ? line.to : 0;
-  const units = quoteUnitsIn(r, scopeFrom, scopeTo);
-  const nested = sliceByFrom(r.spans, scopeFrom, scopeTo).filter((s) => s.type === "marker" && units.some((u) => u.contentFrom <= s.from && s.to <= u.contentTo));
+  const units = quoteUnits(r);
+  const nested = r.spans.filter((s) => s.type === "marker" && units.some((u) => u.contentFrom <= s.from && s.to <= u.contentTo));
   const quotes = [...units, ...nested].filter((s) => s.contentFrom <= from && to <= s.contentTo).sort((a, b) => b.from - a.from);
   for (const q of quotes) {
-    const open = sliceResult(r, q.from, q.contentFrom);
-    const close = sliceResult(r, q.contentTo, q.to);
+    const open = r.text.slice(q.from, q.contentFrom);
+    const close = r.text.slice(q.contentTo, q.to);
     // The quotation marks are the text around the quote's (SPEC §4.1).
     const around = segmentAt(r, q.from);
     const markOwner = around ? keptOf(around.attr) : undefined;
     const pieces = insert.split("\n");
-    const before = sliceResult(r, q.contentFrom, from);
-    const after = sliceResult(r, to, q.contentTo);
+    const before = r.text.slice(q.contentFrom, from);
+    const after = r.text.slice(to, q.contentTo);
     const blank = (s: string) => !s.trim();
     const words = pieces.map((p, j) => !blank((j === 0 ? before : "") + p.slice(j === 0 ? 0 : leadOf(p)) + (j === pieces.length - 1 ? after : "")));
     if (!words.some(Boolean)) continue;
@@ -722,13 +720,13 @@ export function breakQuotes(r: ParseResult, change: TextChange, owners: Readonly
     });
     // A first or last line without words of the quote loses its mark, and keeps any space it had.
     if (!words[0]) {
-      const ws = sliceResult(r, q.contentFrom, from);
+      const ws = r.text.slice(q.contentFrom, from);
       out = ws + out;
       outOwners.unshift(...Array.from({ length: ws.length }, (): Kept | undefined => undefined));
       from = q.from;
     }
     if (!words[pieces.length - 1]) {
-      const ws = sliceResult(r, to, q.contentTo);
+      const ws = r.text.slice(to, q.contentTo);
       out += ws;
       for (let n = 0; n < ws.length; n++) outOwners.push(undefined);
       to = q.to;
@@ -744,7 +742,7 @@ export function breakQuotes(r: ParseResult, change: TextChange, owners: Readonly
  * an AI block or a cited blockquote. Code has no escapes and no links, so the declared run length is
  * the only thing that makes a marker.
  */
-export function rewriteCodeLine(line: string, ctx: LineContext, edit: (chars: Char[]) => void): string | null {
+export function rewriteCodeLine(line: string, ctx: LineContext, edit: (chars: Char[]) => void): Rewritten | null {
   if (ctx.mode !== "code" || ctx.atLen < 2) return null;
   // In a cited blockquote the unmarked code is the quoted author's and `@@` islands are the
   // person's: the same shape as an AI block, so it is rewritten as one.
@@ -757,5 +755,7 @@ export function rewriteCodeLine(line: string, ctx: LineContext, edit: (chars: Ch
   const out = serialize(chars, "ai", false, "@".repeat(ctx.atLen)).text;
   const check = ownersOf(out, ctx, true);
   if (!check || signature(check) !== signature(chars)) return null;
-  return out;
+  const map = new Map<number, number>();
+  chars.forEach((c, i) => map.set(c.at, check[i].at));
+  return { text: out, map };
 }

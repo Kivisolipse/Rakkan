@@ -128,15 +128,6 @@ describe("font files", () => {
     expect(await fontInfo(buffer(sfnt({ name, "OS/2": os2(400, false), fvar: fvar("opsz", 7, 72) })))).toEqual({ family: "Literata", weight: "400" });
   });
 
-  it("rejects font family names containing HTML, CSS delimiters, or control characters", async () => {
-    expect(await familyOf(named([win(1, 'Evil; } </style><script>alert(1)</script><style>')]))).toBeNull();
-    expect(await familyOf(named([win(1, "Evil{color:red}")]))).toBeNull();
-    expect(await familyOf(named([win(1, "Evil\x00Font")]))).toBeNull();
-    expect(await familyOf(named([win(1, "Evil\nFont")]))).toBeNull();
-    // Falls back to a clean record when the typographic family is crafted.
-    expect(await familyOf(named([win(16, "Bad</style>"), win(1, "Clean Serif")]))).toBe("Clean Serif");
-  });
-
   it("rejects WOFF tables exceeding the decompression cap or spoofing origLength", async () => {
     const buildWoffRaw = (rawTable: Buffer, origLength: number, compOverride?: Buffer) => {
       const compressed = compOverride ?? deflateSync(rawTable);

@@ -2,13 +2,12 @@ import { performance } from "node:perf_hooks";
 import { describe, expect, it } from "vitest";
 import {
   applyArchiveEdits,
+  applyOwners,
   archiveNote,
   exportPandoc,
   exportPublish,
-  fromIA,
   plainWithMap,
   restoreNote,
-  toIA,
 } from "../src/core";
 import { applyEdits, type TextEdit } from "../src/core/edits";
 
@@ -85,10 +84,21 @@ function buildAnnotatedNote(lines: number): string {
   return out.join("\n") + "\n";
 }
 
+function buildPlainAndOwners(lines: number): { plain: string; owners: string } {
+  const plainLines: string[] = [];
+  const ownerLines: string[] = [];
+  for (let i = 0; i < lines; i++) {
+    const line = `第 ${i} 行人写的，模型补的一段话，书上说「纸短情长」[@fakebook]，继续写。`;
+    plainLines.push(line);
+    ownerLines.push("H".repeat(8) + "A".repeat(8) + "H".repeat(line.length - 16));
+  }
+  return { plain: plainLines.join("\n") + "\n", owners: ownerLines.join("H") + "H" };
+}
+
 describe("large note scaling regression (4,400 lines)", () => {
   it("exports, archives, restores, and applies owners quickly with exact round-trip integrity", () => {
     const note = buildAnnotatedNote(4400);
-    const ia = toIA(note);
+    const { plain, owners } = buildPlainAndOwners(4400);
     const describeAttr = (a: { kind: string; key?: string }) =>
       a.kind === "human" ? null : { cls: "rk rk-ai", label: a.key ?? "Claude" };
 
@@ -118,7 +128,7 @@ describe("large note scaling regression (4,400 lines)", () => {
     const tRes = performance.now() - tRes0;
 
     const tOwn0 = performance.now();
-    const owned = fromIA(ia);
+    const owned = applyOwners(plain, owners);
     const tOwn = performance.now() - tOwn0;
 
     // Correctness checks
@@ -134,9 +144,8 @@ describe("large note scaling regression (4,400 lines)", () => {
       if (mapped.map[i] >= 0 && note[mapped.map[i]] !== mapped.text[i]) mapMismatches++;
     }
     expect(mapMismatches).toBe(0);
-    expect(owned).not.toBeNull();
-    expect(owned!.text).toContain("&&");
-    expect(owned!.text).toContain("「纸短情长」[@fakebook]");
+    expect(owned).toContain("&&");
+    expect(owned).toContain("「纸短情长」[@fakebook]");
 
     // Regression guards: all routines should stay far below the quadratic 1.3s–4.6s baseline.
     expect(tPub).toBeLessThan(1500);

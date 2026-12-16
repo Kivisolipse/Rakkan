@@ -2,10 +2,11 @@
 // as markers, so that every reader of the note (the plugin, the command line, an agent) gets the same.
 // After any of the four, the quote has one author, or is no quote.
 
-import { parseLine, scanInline } from "./inline";
-import { blockLine, indexAt, Parser } from "./parse";
-import { rewriteLine, writeLine, type Char, type Owner } from "./rewrite";
-import type { Attr, LineContext, ParseResult, Segment } from "./types";
+import { parseLine } from "./inline";
+import { lint } from "./lint";
+import { blockLine, indexAt, parse } from "./parse";
+import { rewriteLineDetailed, writeLine, type Char, type Owner } from "./rewrite";
+import type { Attr, LineContext, ParseResult } from "./types";
 
 /**
  * - confirm: a quote the person wrote; the words are the key's.
@@ -95,25 +96,13 @@ const escapeMarkers = (s: string) =>
 const ownerOf = (a: Attr): { owner: Owner; key?: string } =>
   a.kind === "ai" ? { owner: "ai", ...(a.explicit && a.key ? { key: a.key } : {}) } : { owner: "human" };
 
-/** Validate `how` against `r`, parsing `after` with `parser` so unchanged lines reuse line memoization. */
-function clarifyQuoteParsed(
-  r: ParseResult,
-  q: QuoteRef,
-  how: Clarification,
-  opts: ClarifyOptions,
-  parser: Parser,
-): { change: Change; parsed: ParseResult } | null {
+/** What `q` becomes when clarified as `how`, or null when the note can't be written that way. */
+export function clarifyQuote(r: ParseResult, q: QuoteRef, how: Clarification, opts: ClarifyOptions = {}): Change | null {
   if (!clarifications(q).includes(how)) return null;
   const c = q.kind === "inline" ? clarifyInline(r, q, how) : clarifyBlock(r, q, how, opts);
   if (!c) return null;
   const after = r.text.slice(0, c.from) + c.insert + r.text.slice(c.to);
-  const parsed = parser.parse(after);
-  return sameOutside(r, q, how, parsed) ? { change: c, parsed } : null;
-}
-
-/** What `q` becomes when clarified as `how`, or null when the note can't be written that way. */
-export function clarifyQuote(r: ParseResult, q: QuoteRef, how: Clarification, opts: ClarifyOptions = {}): Change | null {
-  return clarifyQuoteParsed(r, q, how, opts, new Parser())?.change ?? null;
+  return sameOutside(r.text, q, how, after) ? c : null;
 }
 
 /**
@@ -124,16 +113,15 @@ export function clarifyQuote(r: ParseResult, q: QuoteRef, how: Clarification, op
 export function insertQuote(doc: string, from: number, to: number, quoted: string, opts: ClarifyOptions = {}): Change & { cursor: number } {
   const plain = { from, to, insert: quoted, cursor: from + quoted.length };
   const text = doc.slice(0, from) + quoted + doc.slice(to);
-  const parser = new Parser();
-  const r = parser.parse(text);
+  const r = parse(text);
   // The pasted quote: the widest one inside what was put in.
   const q = quotesOf(r)
     .filter((x) => x.from >= from && x.to <= from + quoted.length)
     .sort((a, b) => b.to - b.from - (a.to - a.from))[0];
   if (!q?.inAI) return plain;
-  const res = clarifyQuoteParsed(r, q, "confirm", opts, parser);
-  if (!res) return plain;
-  const next = res.parsed.text;
+  const c = clarifyQuote(r, q, "confirm", opts);
+  if (!c) return plain;
+  const next = text.slice(0, c.from) + c.insert + text.slice(c.to);
   // One change to `doc`: what lies between the text both keep at the start and at the end.
   let head = 0;
   while (head < doc.length && head < next.length && doc[head] === next[head]) head++;
@@ -142,7 +130,7 @@ export function insertQuote(doc: string, from: number, to: number, quoted: strin
   while (tail < doc.length - head && tail < next.length - head && doc[doc.length - 1 - tail] === next[next.length - 1 - tail]) tail++;
   // The cursor goes behind the quote as it ends up, and behind the island around it.
   const end = next.length - tail;
-  const now = quotesOf(res.parsed).filter((x) => x.key === q.key && x.from >= head && x.to <= end).sort((a, b) => b.to - a.to)[0];
+  const now = quotesOf(parse(next)).filter((x) => x.key === q.key && x.from >= head && x.to <= end).sort((a, b) => b.to - a.to)[0];
   let cursor = now ? now.to : end;
   if (next.startsWith("@@", cursor)) cursor += 2;
   return { from: head, to: doc.length - tail, insert: next.slice(head, end), cursor };
@@ -151,214 +139,56 @@ export function insertQuote(doc: string, from: number, to: number, quoted: strin
 /** Why no choice can be written: a lone marker by the quote, or something else in how it is written. */
 export type ClarifyRefusal = "unpaired-marker" | "other";
 
-/** Whether any line in `first..last` has an unpaired or inert marker run (same rule as `lint`). */
-function hasLoneMarker(r: ParseResult, first: number, last: number): boolean {
-  if (first < 0 || last < first) return false;
-  const reported = (pos: number) => r.diagnostics.some((d) => pos >= d.from && pos < d.to);
-  const end = Math.min(last, r.lines.length - 1);
-  for (let i = Math.max(0, first); i <= end; i++) {
-    const c = r.lineContexts[i];
-    if (c.mode === "other") continue;
-    const from = r.lines[i].from + c.prefix;
-    const scan = scanInline(r.text.slice(from, r.lines[i].to), {
-      ampLen: c.ampLen,
-      atLen: c.atLen,
-      prose: c.mode === "prose",
-      inComment: c.inComment,
-    });
-    for (const t of scan.tokens) {
-      const pos = from + t.from;
-      const seg = r.segments[indexAt(r.segments, pos)];
-      if (seg && seg.role !== "mark" && !reported(pos)) return true;
-    }
-  }
-  return false;
-}
-
 /** Each choice for `q` that can be written, with its change; when there is none, why. */
 export function clarifyOptions(
   r: ParseResult,
   q: QuoteRef,
   opts: ClarifyOptions = {},
 ): { choices: Array<{ how: Clarification; change: Change }>; refusal?: ClarifyRefusal } {
-  const parser = new Parser();
   const choices: Array<{ how: Clarification; change: Change }> = [];
   for (const how of clarifications(q)) {
-    const res = clarifyQuoteParsed(r, q, how, opts, parser);
-    if (res) choices.push({ how, change: res.change });
+    const change = clarifyQuote(r, q, how, opts);
+    if (change) choices.push({ how, change });
   }
   if (choices.length) return { choices };
   const first = indexAt(r.lines, q.from);
   const last = indexAt(r.lines, q.to, true);
-  return { choices, refusal: hasLoneMarker(r, first, last) ? "unpaired-marker" : "other" };
+  const lone = lint(r).some((i) => (i.code === "unpaired-marker" || i.code === "inert-marker") && i.line >= first && i.line <= last);
+  return { choices, refusal: lone ? "unpaired-marker" : "other" };
 }
 
-const WS = /\s/;
-
-/** A backslash that keeps a pair of markers (`&&` or `@@`) from pairing shows nothing. */
-function isEscapedMarkerBackslash(text: string, k: number): boolean {
-  if (text.charCodeAt(k) !== 92 /* '\\' */) return false;
-  const next = text.charCodeAt(k + 1);
-  return (next === 38 /* '&' */ || next === 64 /* '@' */) && text.charCodeAt(k + 2) === next;
-}
-
-/** Matches `/\s/.test(text[k])` without allocating substrings for ASCII characters. */
-function isWhitespaceCode(text: string, k: number, code: number): boolean {
-  if (code <= 32) return code === 32 || (code >= 9 && code <= 13);
-  if (code < 128) return false;
-  return WS.test(text[k]);
-}
-
-/** Whether two attributions represent the same visible author. */
-function sameAttr(a: Attr, b: Attr): boolean {
-  return a.kind === b.kind && (a.key ?? "") === (b.key ?? "") && Boolean(a.explicit) === Boolean(b.explicit);
-}
-
-/** First segment index with `s.to > pos`. */
-function firstSegmentEndingAfter(segs: ReadonlyArray<Segment>, pos: number): number {
-  let lo = 0;
-  let hi = segs.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (segs[mid].to <= pos) lo = mid + 1;
-    else hi = mid;
+/** Every visible character with its author; whitespace is nobody's. */
+function visible(text: string): Array<{ at: number; ch: string; who: string }> {
+  const out: Array<{ at: number; ch: string; who: string }> = [];
+  for (const s of parse(text).segments) {
+    if (s.role !== "text") continue;
+    for (let k = s.from; k < s.to; k++) {
+      const ch = text[k];
+      // A backslash that keeps a pair of markers from pairing shows nothing.
+      if (ch === "\\" && /^(&&|@@)/.test(text.slice(k + 1))) continue;
+      out.push({ at: k, ch, who: /\s/.test(ch) ? "" : `${s.attr.kind}${s.attr.key ?? ""}${s.attr.explicit ? "!" : ""}` });
+    }
   }
-  return lo;
+  return out;
 }
 
 /**
  * Clarifying a quote leaves every word outside it as it was, the note's structure included, and shows
  * nothing new: what is shown in its place is the quote (a, b), or its words (c, d).
  */
-function sameOutside(before: ParseResult, q: QuoteRef, how: Clarification, after: ParseResult): boolean {
-  const bText = before.text;
-  const aText = after.text;
-  const bSegs = before.segments;
-  const aSegs = after.segments;
-
-  // 1. Forward pass: every visible character before `q.from` matches the prefix of `after`.
-  let lastHeadAfterPos = -1;
-  let headAfterSegIdx = 0;
-  let aSegIdx = 0;
-  let aPos = 0;
-  let aEnd = 0;
-  let aAttr: Attr | null = null;
-
-  const nextAfter = (): boolean => {
-    while (true) {
-      while (aPos >= aEnd) {
-        if (aSegIdx >= aSegs.length) return false;
-        const s = aSegs[aSegIdx++];
-        if (s.role !== "text") continue;
-        aPos = s.from;
-        aEnd = s.to;
-        aAttr = s.attr;
-      }
-      const k = aPos++;
-      if (isEscapedMarkerBackslash(aText, k)) continue;
-      lastHeadAfterPos = k;
-      headAfterSegIdx = aSegIdx - 1;
-      return true;
-    }
-  };
-
-  for (let i = 0; i < bSegs.length; i++) {
-    const s = bSegs[i];
-    if (s.from >= q.from) break;
-    if (s.role !== "text") continue;
-    const end = s.to < q.from ? s.to : q.from;
-    for (let k = s.from; k < end; k++) {
-      if (isEscapedMarkerBackslash(bText, k)) continue;
-      if (!nextAfter()) return false;
-      const ch = bText.charCodeAt(k);
-      if (ch !== aText.charCodeAt(lastHeadAfterPos)) return false;
-      if (!isWhitespaceCode(bText, k, ch) && !sameAttr(s.attr, aAttr!)) return false;
-    }
-  }
-
-  // 2. Backward pass: every visible character at or after `q.to` matches the suffix of `after`
-  //    without overlapping the prefix already matched in step 1.
-  let firstTailAfterPos = aText.length;
-  let aBackSegIdx = aSegs.length - 1;
-  let aBackPos = -1;
-  let aBackStart = 0;
-  let aBackAttr: Attr | null = null;
-
-  const prevAfter = (): boolean => {
-    while (true) {
-      while (aBackPos < aBackStart) {
-        if (aBackSegIdx < 0) return false;
-        const s = aSegs[aBackSegIdx--];
-        if (s.role !== "text") continue;
-        aBackStart = s.from;
-        aBackPos = s.to - 1;
-        aBackAttr = s.attr;
-      }
-      const k = aBackPos--;
-      if (k <= lastHeadAfterPos) return false;
-      if (isEscapedMarkerBackslash(aText, k)) continue;
-      firstTailAfterPos = k;
-      return true;
-    }
-  };
-
-  for (let i = bSegs.length - 1; i >= 0; i--) {
-    const s = bSegs[i];
-    if (s.to <= q.to) break;
-    if (s.role !== "text") continue;
-    const start = s.from > q.to ? s.from : q.to;
-    for (let k = s.to - 1; k >= start; k--) {
-      if (isEscapedMarkerBackslash(bText, k)) continue;
-      if (!prevAfter()) return false;
-      const ch = bText.charCodeAt(k);
-      if (ch !== aText.charCodeAt(firstTailAfterPos)) return false;
-      if (!isWhitespaceCode(bText, k, ch) && !sameAttr(s.attr, aBackAttr!)) return false;
-    }
-  }
-
-  // 3. Middle pass: non-whitespace visible characters in the replaced range match `ink`.
+function sameOutside(before: string, q: QuoteRef, how: Clarification, after: string): boolean {
+  const was = visible(before);
+  const now = visible(after);
+  const head = was.filter((x) => x.at < q.from);
+  const tail = was.filter((x) => x.at >= q.to);
+  if (now.length < head.length + tail.length) return false;
+  const same = (x: { ch: string; who: string }, y: { ch: string; who: string }) => x.ch === y.ch && x.who === y.who;
+  if (!head.every((x, i) => same(x, now[i]))) return false;
+  if (!tail.every((x, i) => same(x, now[now.length - tail.length + i]))) return false;
+  const ink = (xs: typeof was) => xs.filter((x) => x.who).map((x) => x.ch).join("");
   const from = how === "remove" || how === "human" ? (q.kind === "inline" ? q.from + 1 : q.from) : q.from;
   const to = how === "remove" || how === "human" ? q.close : q.to;
-
-  let mSegIdx = headAfterSegIdx;
-  let mPos = 0;
-  let mEnd = 0;
-  const midMin = lastHeadAfterPos + 1;
-  const midMax = firstTailAfterPos;
-
-  const nextAfterInk = (): number => {
-    while (true) {
-      while (mPos >= mEnd) {
-        if (mSegIdx >= aSegs.length) return -1;
-        const s = aSegs[mSegIdx++];
-        if (s.from >= midMax) return -1;
-        if (s.role !== "text" || s.to <= midMin) continue;
-        mPos = s.from > midMin ? s.from : midMin;
-        mEnd = s.to < midMax ? s.to : midMax;
-      }
-      const k = mPos++;
-      if (isEscapedMarkerBackslash(aText, k)) continue;
-      const ch = aText.charCodeAt(k);
-      if (isWhitespaceCode(aText, k, ch)) continue;
-      return ch;
-    }
-  };
-
-  for (let i = firstSegmentEndingAfter(bSegs, from); i < bSegs.length; i++) {
-    const s = bSegs[i];
-    if (s.from >= to) break;
-    if (s.role !== "text") continue;
-    const start = s.from > from ? s.from : from;
-    const end = s.to < to ? s.to : to;
-    for (let k = start; k < end; k++) {
-      if (isEscapedMarkerBackslash(bText, k)) continue;
-      const ch = bText.charCodeAt(k);
-      if (isWhitespaceCode(bText, k, ch)) continue;
-      if (nextAfterInk() !== ch) return false;
-    }
-  }
-
-  return nextAfterInk() === -1;
+  return ink(now.slice(head.length, now.length - tail.length)) === ink(was.filter((x) => x.at >= from && x.at < to));
 }
 
 // ── Inline quotes ────────────────────────────────────────────────────────────
@@ -463,18 +293,19 @@ function clarifyInline(r: ParseResult, q: QuoteRef, how: Clarification): Change 
     const src = content.slice(region.from, region.to);
     let out: string | null = null;
     try {
-      out = rewriteLine(
-        src,
-        rctx,
-        (chars) => {
-          const first = chars.findIndex((c) => c.unit === open - shift);
-          if (first < 0) throw new Error("no such quote");
-          let last = first;
-          while (last + 1 < chars.length && chars[last + 1].unit === open - shift) last++;
-          chars.splice(first, last - first + 1, ...by.map((c) => ({ ...c, at: c.at - shift, ...(c.unit !== undefined ? { unit: c.unit - shift } : {}) })));
-        },
-        { units: true },
-      );
+      out =
+        rewriteLineDetailed(
+          src,
+          rctx,
+          (chars) => {
+            const first = chars.findIndex((c) => c.unit === open - shift);
+            if (first < 0) throw new Error("no such quote");
+            let last = first;
+            while (last + 1 < chars.length && chars[last + 1].unit === open - shift) last++;
+            chars.splice(first, last - first + 1, ...by.map((c) => ({ ...c, at: c.at - shift, ...(c.unit !== undefined ? { unit: c.unit - shift } : {}) })));
+          },
+          { units: true },
+        )?.text ?? null;
     } catch {
       out = null;
     }

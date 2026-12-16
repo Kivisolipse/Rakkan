@@ -36,38 +36,39 @@ export function lint(r: ParseResult, authors: Record<string, Author> = {}, extra
   const issues: LintIssue[] = r.diagnostics.map((d) => ({ ...d }));
   const reported = (from: number) => r.diagnostics.some((d) => from >= d.from && from < d.to);
 
-  const content = (i: number) => r.text.slice(r.lines[i].from + r.lineContexts[i].prefix, r.lines[i].to);
-  const ends = (i: number) =>
-    r.lineContexts[i].mode === "other" || /^[ \t]*$|^ {0,3}(?:#{1,6}(?:[ \t]|$)|[-*+][ \t]|\d{1,9}[.)][ \t]|>)/.test(content(i));
-
-  let nextCodeSpanLine = 0;
+  // Marker runs the scanner found that no pair took.
   for (let i = 0; i < r.lines.length; i++) {
     const c = r.lineContexts[i];
     if (c.mode === "other") continue;
-    const lineFrom = r.lines[i].from + c.prefix;
-    const text = r.text.slice(lineFrom, r.lines[i].to);
-    const scan = scanInline(text, {
+    const from = r.lines[i].from + c.prefix;
+    const scan = scanInline(r.text.slice(from, r.lines[i].to), {
       ampLen: c.ampLen,
       atLen: c.atLen,
       prose: c.mode === "prose",
       inComment: c.inComment,
     });
-
-    // Marker runs the scanner found that no pair took.
     for (const t of scan.tokens) {
-      const pos = lineFrom + t.from;
+      const pos = from + t.from;
       const seg = r.segments[indexAt(r.segments, pos)];
       if (!seg || seg.role === "mark" || reported(pos)) continue;
-      const at = { from: pos, to: lineFrom + t.to, line: i, vars: { mark: r.text.slice(pos, lineFrom + t.to) } };
+      const at = { from: pos, to: from + t.to, line: i, vars: { mark: r.text.slice(pos, from + t.to) } };
       if (active(seg.attr, t.type)) issues.push({ ...at, code: "unpaired-marker", message: "{mark} 在这一行没有配对，按原样显示" });
       else if (seg.attr.kind === "ai") issues.push({ ...at, code: "inert-marker", message: "AI 文字里的 {mark} 不是标记，按原样显示" });
       else if (seg.attr.explicit) issues.push({ ...at, code: "inert-marker", message: "原创岛里的 {mark} 不是标记，按原样显示" });
       else issues.push({ ...at, code: "inert-marker", message: "{mark} 只在 AI 文字和引用里标出人写的字，这里按原样显示" });
     }
+  }
 
-    // Code spans over several lines of a paragraph. CommonMark shows them as code; the parser reads a line at
-    // a time and sees none, so markers in them work and their text counts.
-    if (i < nextCodeSpanLine || !text.includes("`")) continue;
+  // Code spans over several lines of a paragraph. CommonMark shows them as code; the parser reads a line at
+  // a time and sees none, so markers in them work and their text counts.
+  const content = (i: number) => r.text.slice(r.lines[i].from + r.lineContexts[i].prefix, r.lines[i].to);
+  const ends = (i: number) =>
+    r.lineContexts[i].mode === "other" || /^[ \t]*$|^ {0,3}(?:#{1,6}(?:[ \t]|$)|[-*+][ \t]|\d{1,9}[.)][ \t]|>)/.test(content(i));
+  for (let i = 0; i < r.lines.length; i++) {
+    const c = r.lineContexts[i];
+    if (c.mode === "other") continue;
+    const text = content(i);
+    const scan = scanInline(text, { ampLen: c.ampLen, atLen: c.atLen, prose: c.mode === "prose", inComment: c.inComment });
     const run = /`+/g;
     for (let m = run.exec(text); m; m = run.exec(text)) {
       const at = m.index;
@@ -82,7 +83,7 @@ export function lint(r: ParseResult, authors: Record<string, Author> = {}, extra
         }
       }
       if (close < 0) continue;
-      const from = lineFrom + at;
+      const from = r.lines[i].from + c.prefix + at;
       issues.push({
         from,
         to: from + m[0].length,
@@ -90,7 +91,7 @@ export function lint(r: ParseResult, authors: Record<string, Author> = {}, extra
         code: "split-code-span",
         message: "这段代码跨了行：Rakkan 一行一行读，看不到它，里面的标记照样生效。把它写在一行里",
       });
-      nextCodeSpanLine = close;
+      i = close - 1;
       break;
     }
   }

@@ -39,49 +39,25 @@ export interface ColorSettings {
   sourceOpacity?: number;
 }
 
-/** Strict hex colour pattern (`#rgb` or `#rrggbb`). */
-export const COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
-
-/** Safe CSS identifier pattern for family IDs. */
-export const SAFE_FAMILY_RE = /^[a-z0-9-]+$/i;
-
-/** Return a trimmed valid hex colour, or null if invalid. */
-export function validColor(v: unknown): string | null {
-  if (typeof v !== "string") return null;
-  const c = v.trim();
-  return COLOR_RE.test(c) ? c : null;
-}
-
-/** Whether `id` is safe to interpolate into CSS identifiers and selectors. */
-export const isSafeFamilyId = (id: unknown): id is string => typeof id === "string" && SAFE_FAMILY_RE.test(id);
-
-const clampUnit = (v: unknown, fallback: number): number =>
-  typeof v === "number" && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : fallback;
-
 /** The colours of family `id` for the text that has them. */
-export const familyStyle = (id: string) => (isSafeFamilyId(id) ? `--rk-c: var(--rk-c-${id}); --rk-c2: var(--rk-c2-${id});` : "");
+export const familyStyle = (id: string) => `--rk-c: var(--rk-c-${id}); --rk-c2: var(--rk-c2-${id});`;
 
-const familyIds = (s: ColorSettings) =>
-  new Set([...Object.keys(DEFAULT_COLORS), ...(s.extraPrefixes ?? []).map((e) => e?.family).filter(isSafeFamilyId)]);
+const familyIds = (s: ColorSettings) => new Set([...Object.keys(DEFAULT_COLORS), ...s.extraPrefixes.map((e) => e.family)]);
 
 /** The colour variables for one theme. */
 export function colorVars(s: ColorSettings, dark: boolean): Record<string, string> {
   const theme = dark ? "dark" : "light";
-  const theme2 = dark ? "dark2" : "light2";
   const vars: Record<string, string> = {
-    "--rk-writing-strength": String(clampUnit(s.writingStrength, 0.35)),
-    "--rk-source-opacity": String(clampUnit(s.sourceOpacity, 0.72)),
+    "--rk-writing-strength": String(s.writingStrength ?? 0.35),
+    "--rk-source-opacity": String(s.sourceOpacity ?? 0.72),
   };
   for (const id of familyIds(s)) {
     const d = DEFAULT_COLORS[id] ?? DEFAULT_COLORS.generic;
-    const own = s.colors?.[id];
-    const own1 = validColor(own?.[theme]);
-    const own2 = validColor(own?.[theme2]);
-    const c1 = own1 ?? d[theme];
+    const own = s.colors[id];
+    const pair = own ?? d;
+    vars[`--rk-c-${id}`] = pair[theme];
     // Colours set before there was a second one have none: one colour, as they were.
-    const c2 = own2 ?? (own1 ? c1 : d[theme2]);
-    vars[`--rk-c-${id}`] = c1;
-    vars[`--rk-c2-${id}`] = c2;
+    vars[`--rk-c2-${id}`] = (dark ? pair.dark2 : pair.light2) ?? pair[theme];
   }
   return vars;
 }

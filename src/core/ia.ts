@@ -180,7 +180,7 @@ export function parseIA(split: IASplit): IAParsed | null {
       }
     }
     if (colon < 0) continue;
-    const key = entry.slice(1, colon).replaceAll("\\:", ":").trim();
+    const key = entry.slice(1, colon).replace(/\\:/g, ":").trim();
     const id = /<([^<>]*)>/.exec(key);
     const name = key.replace(/<[^<>]*>.*$/, "").replace(/,.*$/, "").trim();
     authors.push({ kind, name, ...(id ? { id: id[1] } : {}), ranges: parseRanges(entry.slice(colon + 1)) });
@@ -194,9 +194,13 @@ const HOLE = String.fromCharCode(0xe000);
 
 /**
  * Write `owners` (one `A` or `H` per UTF-16 unit of `plain`) into the text as
- * Rakkan markers, counting the AI characters left unmarked on lines that cannot
- * carry markers (code, quotes).
+ * Rakkan markers. Lines that cannot carry markers (code, quotes) stay as they are.
  */
+export function applyOwners(plain: string, owners: string, keys: Array<string | undefined> = []): string {
+  return writeOwners(plain, owners, keys).text;
+}
+
+/** As applyOwners, also counting the AI characters left unmarked on lines that cannot carry markers. */
 function writeOwners(plain: string, owners: string, keys: Array<string | undefined>): { text: string; unmarked: number } {
   let unmarked = 0;
   const r = parse(plain);
@@ -433,7 +437,7 @@ export interface ToIAOptions {
   human?: string;
 }
 
-const esc = (s: string) => s.replaceAll(":", "\\:").replace(/\r?\n/g, " ");
+const esc = (s: string) => s.replace(/:/g, "\\:").replace(/\r?\n/g, " ");
 
 /** Turn a note with Rakkan markers into plain text followed by an iA annotation block. */
 export function toIA(text: string, opts: ToIAOptions = {}): string {

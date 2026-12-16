@@ -177,7 +177,7 @@ export function carry(original: string, owners: string, edited: string): Carried
 
 /** The clipboard as the selection's replacement: a line break or indent at either end that the selection did not have is noise from the copy. */
 export function trimPaste(selected: string, edited: string): string {
-  let text = edited.replaceAll("\r\n", "\n");
+  let text = edited.replace(/\r\n/g, "\n");
   if (!/\s$/.test(selected)) text = text.replace(/\s+$/, "");
   if (!/^\s/.test(selected)) text = text.replace(/^\s+/, "");
   return text;
