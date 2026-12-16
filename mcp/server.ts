@@ -18,6 +18,16 @@ import { spawn } from "node:child_process";
 import readline from "node:readline";
 import { carryOwners, lint, parse, parseAuthor, parseBook, signRevision, stripMarkers, type Author, type ParseResult } from "../src/core";
 import { setLanguage, t } from "../src/i18n";
+import {
+  classifyMutatingTool,
+  createDenyChecker,
+  extractPaths,
+  filterDeniedListing,
+  isListingTool,
+  isMarkdownPath,
+  isNotFoundError,
+  resolveCandidateRoots,
+} from "./policy";
 
 setLanguage("en");
 
@@ -66,6 +76,7 @@ const idKey = (id: Id) => JSON.stringify(id);
 const pending = new Map<string, { resolve: (m: Message) => void }>();
 const listing = new Set<string>();
 const initializing = new Set<string>();
+const listingCalls = new Map<string, { toolName: string; basePath: string }>();
 let innerTools: Set<string> | null = null;
 let seq = 0;
 
@@ -164,10 +175,91 @@ const RAKKAN_TOOLS = [
   },
 ];
 
-function denied(path: string): string | null {
-  const parts = path.split(/[\\/]+/);
-  const hit = denyDirs.find((d) => parts.includes(d));
-  return hit ? `Rakkan tools do not open files in «${hit}».` : null;
+const candidateRoots = resolveCandidateRoots(commandArgs);
+const denied = createDenyChecker(denyDirs, { baseDirs: candidateRoots });
+const policiesEnabled = denyDirs.length > 0 || keepHuman;
+
+async function readExistingNote(notePath: string): Promise<{ exists: true; content: string } | { exists: false }> {
+  try {
+    return { exists: true, content: await readNote(notePath) };
+  } catch (err) {
+    if (isNotFoundError(err)) return { exists: false };
+    throw err;
+  }
+}
+
+async function enforceToolPolicy(toolName: string, rawArgs: unknown): Promise<string | null> {
+  if (!policiesEnabled) return null;
+  try {
+    if (rawArgs !== undefined && (typeof rawArgs !== "object" || rawArgs === null || Array.isArray(rawArgs))) {
+      return "Tool arguments must be an object.";
+    }
+    const args = (rawArgs ?? {}) as Record<string, unknown>;
+
+    if (denyDirs.length > 0) {
+      const paths = extractPaths(args);
+      for (const p of paths) {
+        const hit = denied(p);
+        if (hit) return hit;
+      }
+    }
+
+    if (keepHuman && !HANDLERS.has(toolName)) {
+      const kind = classifyMutatingTool(toolName);
+      if (kind === "write") {
+        if (typeof args.path !== "string" || typeof args.content !== "string") {
+          return "write_file requires string path and content arguments while --keep-human is enabled.";
+        }
+        const existing = await readExistingNote(args.path);
+        if (existing.exists) {
+          const lost = humanLost(existing.content, args.content);
+          if (lost > 0) {
+            return `write_file would delete or replace ${lost} human-written character${lost > 1 ? "s" : ""} in ${args.path}. Human text is kept as written here: use rakkan_sign or keep the existing human text intact. Nothing was written.`;
+          }
+        }
+      } else if (kind === "edit") {
+        if (typeof args.path !== "string") {
+          return "edit_file requires a string path argument while --keep-human is enabled.";
+        }
+        if (isMarkdownPath(args.path)) {
+          return `edit_file is disabled for Markdown notes (${args.path}) while --keep-human is enabled. Use rakkan_sign instead so human-written text is preserved.`;
+        }
+      } else if (kind === "move") {
+        const src =
+          typeof args.source === "string"
+            ? args.source
+            : typeof args.src === "string"
+              ? args.src
+              : typeof args.from === "string"
+                ? args.from
+                : null;
+        const dst =
+          typeof args.destination === "string"
+            ? args.destination
+            : typeof args.dest === "string"
+              ? args.dest
+              : typeof args.to === "string"
+                ? args.to
+                : null;
+        if (src === null || dst === null) {
+          return "move_file requires string source and destination arguments while --keep-human is enabled.";
+        }
+        if (isMarkdownPath(src) || isMarkdownPath(dst)) {
+          return `move_file is disabled for Markdown notes while --keep-human is enabled. Use rakkan_sign to edit notes while preserving human-written text.`;
+        }
+      } else if (kind === "delete") {
+        const targetPaths = extractPaths(args);
+        if (targetPaths.length === 0 || targetPaths.some((p) => isMarkdownPath(p))) {
+          return `${toolName} is disabled for Markdown notes while --keep-human is enabled. Human-written text cannot be deleted.`;
+        }
+      }
+    }
+
+    return null;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return `Policy check failed: ${msg}`;
+  }
 }
 
 async function loadBook(): Promise<Record<string, Author>> {
@@ -431,37 +523,200 @@ function diff(a: string, b: string): string {
 
 // ── Routing ─────────────────────────────────────────────────────────────
 
-readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line) => {
-  let msg: Message;
-  try {
-    msg = JSON.parse(line) as Message;
-  } catch {
-    toChild(line);
+function toolErrorResponse(id: Id, text: string): Message {
+  return { jsonrpc: "2.0", id, result: { content: [{ type: "text", text }], isError: true } };
+}
+
+function rpcErrorResponse(id: Id | null, code: number, message: string): Record<string, unknown> {
+  return { jsonrpc: "2.0", id, error: { code, message } };
+}
+
+function augmentToolsList(res: Message): Message {
+  if (res.result && Array.isArray(res.result.tools)) {
+    const list = res.result.tools as Array<{ name: string }>;
+    innerTools ??= new Set();
+    for (const tool of list) innerTools.add(tool.name);
+    if (!res.result.nextCursor) list.push(...RAKKAN_TOOLS);
+  }
+  return res;
+}
+
+function augmentInitialize(res: Message): Message {
+  if (res.result) {
+    const prev = typeof res.result.instructions === "string" ? res.result.instructions + "\n\n" : "";
+    res.result.instructions = prev + INSTRUCTIONS;
+  }
+  return res;
+}
+
+async function handleBatchItem(item: unknown): Promise<Record<string, unknown> | Message | null> {
+  if (typeof item !== "object" || item === null || Array.isArray(item)) {
+    return rpcErrorResponse(null, -32600, "Invalid Request");
+  }
+  const msg = item as Message;
+  if (msg.method === "tools/call") {
+    if (!msg.params || typeof msg.params !== "object" || typeof msg.params.name !== "string") {
+      if (policiesEnabled) {
+        return msg.id !== undefined ? toolErrorResponse(msg.id, "Invalid tools/call parameters.") : null;
+      }
+      if (msg.id === undefined) {
+        toChild(JSON.stringify(msg));
+        return null;
+      }
+      const res = await request("tools/call", msg.params ?? {});
+      if (res.error) return { jsonrpc: "2.0", id: msg.id, error: res.error };
+      return { jsonrpc: "2.0", id: msg.id, result: res.result };
+    }
+    const toolName = msg.params.name;
+    const rawArgs = msg.params.arguments;
+    const policyError = await enforceToolPolicy(toolName, rawArgs);
+    if (policyError) {
+      return msg.id !== undefined ? toolErrorResponse(msg.id, policyError) : null;
+    }
+    const handler = HANDLERS.get(toolName);
+    if (handler) {
+      if (msg.id === undefined) return null;
+      try {
+        const text = await Promise.resolve().then(() => handler((rawArgs ?? {}) as Record<string, unknown>));
+        return { jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text }] } };
+      } catch (e) {
+        return toolErrorResponse(msg.id, e instanceof Error ? e.message : String(e));
+      }
+    }
+    if (msg.id === undefined) {
+      toChild(JSON.stringify(msg));
+      return null;
+    }
+    const res = await request("tools/call", msg.params);
+    if (res.error) return { jsonrpc: "2.0", id: msg.id, error: res.error };
+    let result = res.result;
+    if (denyDirs.length > 0 && result && isListingTool(toolName)) {
+      const basePath =
+        rawArgs && typeof rawArgs === "object" && typeof (rawArgs as Record<string, unknown>).path === "string"
+          ? String((rawArgs as Record<string, unknown>).path)
+          : "";
+      result = filterDeniedListing(toolName, basePath, result, denied);
+    }
+    return { jsonrpc: "2.0", id: msg.id, result };
+  }
+
+  if (!msg.method || msg.id === undefined) {
+    toChild(JSON.stringify(msg));
+    return null;
+  }
+  const res = await request(msg.method, msg.params ?? {});
+  if (res.error) return { jsonrpc: "2.0", id: msg.id, error: res.error };
+  if (msg.method === "tools/list") augmentToolsList(res);
+  if (msg.method === "initialize") augmentInitialize(res);
+  return { jsonrpc: "2.0", id: msg.id, result: res.result };
+}
+
+async function handleSingleMessage(parsed: unknown, rawLine: string): Promise<void> {
+  if (typeof parsed !== "object" || parsed === null) {
+    if (policiesEnabled) toParent(JSON.stringify(rpcErrorResponse(null, -32600, "Invalid Request")));
+    else toChild(rawLine);
     return;
   }
-  if (Array.isArray(msg) || msg.id === undefined || !msg.method) {
-    toChild(line);
+  const msg = parsed as Message;
+  if (msg.method === "tools/call") {
+    if (!msg.params || typeof msg.params !== "object" || typeof msg.params.name !== "string") {
+      if (policiesEnabled) {
+        if (msg.id !== undefined) toParent(JSON.stringify(toolErrorResponse(msg.id, "Invalid tools/call parameters.")));
+      } else {
+        toChild(rawLine);
+      }
+      return;
+    }
+    const toolName = msg.params.name;
+    const rawArgs = msg.params.arguments;
+    const policyError = await enforceToolPolicy(toolName, rawArgs);
+    if (policyError) {
+      if (msg.id !== undefined) toParent(JSON.stringify(toolErrorResponse(msg.id, policyError)));
+      return;
+    }
+    const handler = HANDLERS.get(toolName);
+    if (handler) {
+      if (msg.id === undefined) return;
+      const id = msg.id;
+      const args = (rawArgs ?? {}) as Record<string, unknown>;
+      try {
+        const text = await Promise.resolve().then(() => handler(args));
+        toParent(JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } }));
+      } catch (e) {
+        toParent(JSON.stringify(toolErrorResponse(id, e instanceof Error ? e.message : String(e))));
+      }
+      return;
+    }
+    if (denyDirs.length > 0 && msg.id !== undefined && isListingTool(toolName)) {
+      const basePath =
+        rawArgs && typeof rawArgs === "object" && typeof (rawArgs as Record<string, unknown>).path === "string"
+          ? String((rawArgs as Record<string, unknown>).path)
+          : "";
+      listingCalls.set(idKey(msg.id), { toolName, basePath });
+    }
+    toChild(rawLine);
     return;
   }
-  const toolName = msg.method === "tools/call" && typeof msg.params?.name === "string" ? msg.params.name : undefined;
-  const handler = toolName ? HANDLERS.get(toolName) : undefined;
-  if (handler) {
-    const id = msg.id;
-    const args = (msg.params?.arguments ?? {}) as Record<string, unknown>;
-    Promise.resolve()
-      .then(() => handler(args))
-      .then(
-        (text) => toParent(JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } })),
-        (e: unknown) =>
-          toParent(JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }], isError: true } })),
-      );
+
+  if (msg.id === undefined || !msg.method) {
+    toChild(rawLine);
     return;
   }
   if (msg.method === "tools/list") listing.add(idKey(msg.id));
   if (msg.method === "initialize") initializing.add(idKey(msg.id));
-  toChild(line);
+  toChild(rawLine);
+}
+
+let inFlight = 0;
+let stdinEnded = false;
+const maybeEndChild = () => {
+  if (stdinEnded && inFlight === 0) child.stdin.end();
+};
+
+const runTracked = (work: () => Promise<void>) => {
+  inFlight++;
+  work()
+    .catch((err) => {
+      process.stderr.write(`rakkan-mcp: internal error: ${err instanceof Error ? err.message : String(err)}\n`);
+    })
+    .finally(() => {
+      inFlight--;
+      maybeEndChild();
+    });
+};
+
+readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line) => {
+  if (!line.trim()) return;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line) as unknown;
+  } catch {
+    if (policiesEnabled) {
+      toParent(JSON.stringify(rpcErrorResponse(null, -32700, "Parse error")));
+    } else {
+      toChild(line);
+    }
+    return;
+  }
+
+  if (Array.isArray(parsed)) {
+    if (parsed.length === 0) {
+      toParent(JSON.stringify(rpcErrorResponse(null, -32600, "Invalid Request")));
+      return;
+    }
+    runTracked(async () => {
+      const responses = (await Promise.all(parsed.map((item) => handleBatchItem(item)))).filter((r) => r !== null);
+      if (responses.length > 0) toParent(JSON.stringify(responses));
+    });
+    return;
+  }
+
+  runTracked(() => handleSingleMessage(parsed, line));
 });
-process.stdin.on("end", () => child.stdin.end());
+process.stdin.on("end", () => {
+  stdinEnded = true;
+  maybeEndChild();
+});
 
 readline.createInterface({ input: child.stdout, crlfDelay: Infinity }).on("line", (line) => {
   let msg: Message;
@@ -483,18 +738,23 @@ readline.createInterface({ input: child.stdout, crlfDelay: Infinity }).on("line"
     return;
   }
   if (listing.delete(key) && msg.result && Array.isArray(msg.result.tools)) {
-    const list = msg.result.tools as Array<{ name: string }>;
-    innerTools ??= new Set();
-    for (const t of list) innerTools.add(t.name);
-    if (!msg.result.nextCursor) list.push(...RAKKAN_TOOLS);
+    augmentToolsList(msg);
     toParent(JSON.stringify(msg));
     return;
   }
   if (initializing.delete(key) && msg.result) {
-    const prev = typeof msg.result.instructions === "string" ? msg.result.instructions + "\n\n" : "";
-    msg.result.instructions = prev + INSTRUCTIONS;
+    augmentInitialize(msg);
     toParent(JSON.stringify(msg));
     return;
+  }
+  const listed = listingCalls.get(key);
+  if (listed) {
+    listingCalls.delete(key);
+    if (msg.result) {
+      msg.result = filterDeniedListing(listed.toolName, listed.basePath, msg.result, denied);
+      toParent(JSON.stringify(msg));
+      return;
+    }
   }
   toParent(line);
 });
