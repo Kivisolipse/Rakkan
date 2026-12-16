@@ -1132,33 +1132,75 @@ function parse(text) {
 
 // src/core/strip.ts
 var BLANK_RE2 = /^\s*$/;
-function stripMarkers(r, from = 0, to = r.text.length) {
-  const { text, lines } = r;
-  const drop = new Uint8Array(text.length);
-  for (const s of r.segments) {
-    if (s.role !== "mark" || s.to <= from || s.from >= to) continue;
-    for (let k = s.from; k < s.to; k++) drop[k] = 1;
-    if (s.mark === "decl" && text[s.from - 1] === " ") drop[s.from - 1] = 1;
+function firstSegmentEndingAfter(segs, pos) {
+  let lo = 0;
+  let hi = segs.length;
+  while (lo < hi) {
+    const mid = lo + hi >> 1;
+    if (segs[mid].to <= pos) lo = mid + 1;
+    else hi = mid;
   }
-  for (const b of r.blocks) {
+  return lo;
+}
+function blockDropEnd(lines, b) {
+  const l = b.closeLine ?? b.openLine;
+  return lines[l + 2]?.from ?? lines[l + 1]?.from ?? lines[l].to;
+}
+function firstBlockEndingAfter(lines, blocks, pos) {
+  let lo = 0;
+  let hi = blocks.length;
+  while (lo < hi) {
+    const mid = lo + hi >> 1;
+    if (blockDropEnd(lines, blocks[mid]) <= pos) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+function stripMarkers(r, from = 0, to = r.text.length) {
+  const len = Math.max(0, to - from);
+  if (len === 0) return { text: "", map: [] };
+  const { text, lines, segments, blocks } = r;
+  const drop = new Uint8Array(len);
+  for (let i = firstSegmentEndingAfter(segments, from); i < segments.length; i++) {
+    const s = segments[i];
+    if (s.from >= to) break;
+    if (s.role !== "mark") continue;
+    const start = s.from < from ? from : s.from;
+    const end = s.to > to ? to : s.to;
+    for (let k = start; k < end; k++) drop[k - from] = 1;
+    if (s.mark === "decl" && s.from > from && s.from > 0 && text[s.from - 1] === " ") {
+      drop[s.from - 1 - from] = 1;
+    }
+  }
+  for (let i = firstBlockEndingAfter(lines, blocks, from); i < blocks.length; i++) {
+    const b = blocks[i];
+    if (lines[b.openLine].to >= to) break;
     for (const l of [b.openLine, b.closeLine]) {
       if (l === null) continue;
       const line = lines[l];
       const next = lines[l + 1];
       if (!next) continue;
-      for (let k = line.to; k < next.from; k++) drop[k] = 1;
-      const prev = lines[l - 1];
-      const prevBlank = !prev || BLANK_RE2.test(text.slice(prev.from, prev.to));
-      const nextBlank = BLANK_RE2.test(text.slice(next.from, next.to));
-      if (prevBlank && nextBlank && lines[l + 2]) {
-        for (let k = next.from; k < lines[l + 2].from; k++) drop[k] = 1;
+      const maxEnd = lines[l + 2] ? lines[l + 2].from : next.from;
+      if (line.to >= to || maxEnd <= from) continue;
+      const brStart = line.to < from ? from : line.to;
+      const brEnd = next.from > to ? to : next.from;
+      for (let k = brStart; k < brEnd; k++) drop[k - from] = 1;
+      if (next.from < to && lines[l + 2]) {
+        const prev = lines[l - 1];
+        const prevBlank = !prev || BLANK_RE2.test(text.slice(prev.from, prev.to));
+        const nextBlank = BLANK_RE2.test(text.slice(next.from, next.to));
+        if (prevBlank && nextBlank) {
+          const blStart = next.from < from ? from : next.from;
+          const blEnd = lines[l + 2].from > to ? to : lines[l + 2].from;
+          for (let k = blStart; k < blEnd; k++) drop[k - from] = 1;
+        }
       }
     }
   }
   let out = "";
   const map = [];
   for (let k = from; k < to; k++) {
-    if (drop[k]) continue;
+    if (drop[k - from]) continue;
     out += text[k];
     map.push(k);
   }

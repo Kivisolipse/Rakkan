@@ -128,6 +128,52 @@ describe("copying and pasting back", () => {
     pasteWithOwners(v, { plain: "「甲」", owners: "HHH", cites: [[3, "&&x&&"], [9, "[@a]"]] });
     expect(text(v)).toBe("「甲」");
   });
+
+  it("handles multiple quotes on one line and partial first-quote selections", () => {
+    const doc = "前「第一句」[@a] 中「第二句」[@b] 后";
+    const from = doc.indexOf("一句");
+    const to = doc.length;
+    const { payload, pasted } = copyBack(doc, from, to);
+    expect(payload.plain).toBe("一句」 中「第二句」 后");
+    expect(payload.cites).toEqual([[payload.plain.indexOf("」 后") + 1, "[@b]"]]);
+    expect(pasted).toBe("一句」 中「第二句」[@b] 后");
+  });
+
+  it("preserves mixed blockquote claims and inline claims across full and ranged copies", () => {
+    const doc = [
+      "&& Claude",
+      "",
+      "模型说「行内引文」[@a]，然后引用：",
+      "",
+      "> 块引文一",
+      "> 块引文二",
+      "> [@b]",
+      "",
+      "模型又说「第二句」[@c]。",
+      "",
+      "&&",
+    ].join("\n");
+    const full = copyBack(doc, 0, doc.length);
+    expect(full.payload.cites?.map(([, c]) => c)).toEqual(["[@a]", "[@b]", "[@c]"]);
+
+    // Copy only the blockquote claim's cite line and surrounding text.
+    const bqFrom = doc.indexOf("> 块引文二");
+    const bqTo = doc.indexOf("\n\n模型又说");
+    const bqCopy = copyBack(doc, bqFrom, bqTo);
+    expect(bqCopy.payload.cites?.map(([, c]) => c)).toEqual(["[@b]"]);
+
+    // Copy only the second inline claim.
+    const inFrom = doc.indexOf("模型又说");
+    const inTo = doc.indexOf("。", inFrom) + 1;
+    const inCopy = copyBack(doc, inFrom, inTo);
+    expect(inCopy.payload.cites?.map(([, c]) => c)).toEqual(["[@c]"]);
+
+    // Verify rangePayload does not rely on r.claims being sorted.
+    const r = view(doc + "|").state.field(parseField);
+    const unsorted = { ...r, claims: [...r.claims].reverse() };
+    expect(rangePayload(unsorted, 0, doc.length)).toEqual(full.payload);
+    expect(rangePayload(unsorted, inFrom, inTo)).toEqual(inCopy.payload);
+  });
 });
 
 describe("marking whole paragraphs as AI", () => {

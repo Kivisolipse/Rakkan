@@ -28,6 +28,107 @@ describe("stripMarkers", () => {
     const r = parse("$a && b$ 和 &&x&&");
     expect(stripMarkers(r).text).toBe("$a && b$ 和 x");
   });
+
+  it("matches full-document stripping across block, line-ending, and declaration boundaries", () => {
+    for (const eol of ["\n", "\r\n", "\r"]) {
+      const src = [
+        "前",
+        "",
+        "&& Claude",
+        "",
+        "块@@人@@",
+        "",
+        "&&",
+        "",
+        "```ts &&&",
+        "x = &&&1&&&",
+        "```",
+        "",
+        "后",
+      ].join(eol);
+      const r = parse(src);
+      const full = stripMarkers(r);
+      // Every offset in the document as a boundary around blocks, blank lines, and decl markers.
+      const declSeg = r.segments.find((s) => s.mark === "decl")!;
+      const offsets = new Set<number>([
+        0,
+        src.length,
+        declSeg.from - 1,
+        declSeg.from,
+        declSeg.from + 1,
+        declSeg.to,
+      ]);
+      for (const b of r.blocks) {
+        for (const l of [b.openLine, b.closeLine]) {
+          if (l === null) continue;
+          for (const idx of [l - 1, l, l + 1, l + 2]) {
+            const line = r.lines[idx];
+            if (!line) continue;
+            offsets.add(line.from);
+            offsets.add(line.to);
+            if (line.to + 1 <= src.length) offsets.add(line.to + 1);
+          }
+        }
+      }
+      const pts = [...offsets].sort((a, b) => a - b);
+      for (let i = 0; i < pts.length; i++) {
+        for (let j = i; j < pts.length; j++) {
+          const from = pts[i];
+          const to = pts[j];
+          const sliced = stripMarkers(r, from, to);
+          // For decl: original stripMarkers drops the space before decl only when decl itself overlaps [from, to),
+          // so when to === declSeg.from the space at declSeg.from - 1 is kept.
+          const expectedChars: string[] = [];
+          const expectedMap: number[] = [];
+          const fullMapSet = new Set(full.map);
+          for (let k = from; k < to; k++) {
+            const keptByFull = fullMapSet.has(k);
+            const keptSpaceBeforeDecl = k === declSeg.from - 1 && to <= declSeg.from;
+            if (keptByFull || keptSpaceBeforeDecl) {
+              expectedChars.push(src[k]);
+              expectedMap.push(k);
+            }
+          }
+          expect(sliced.text).toBe(expectedChars.join(""));
+          expect(sliced.map).toEqual(expectedMap);
+        }
+      }
+    }
+  });
+
+  it("handles empty and inverted ranges without allocating", () => {
+    const r = parse("人&&AI&&人");
+    expect(stripMarkers(r, 3, 3)).toEqual({ text: "", map: [] });
+    expect(stripMarkers(r, 5, 2)).toEqual({ text: "", map: [] });
+  });
+
+  it("allocates at most Math.max(0, to - from) bytes for its drop array", () => {
+    const chunk = "&& Claude\n\nAI @@human@@ text.\n\n&&\n\nHuman &&ai&&[@gpt] text.\n\n";
+    const src = chunk.repeat(500);
+    const r = parse(src);
+    const from = Math.floor(src.length / 2);
+    const to = from + 100;
+
+    let maxAlloc = 0;
+    let totalAlloc = 0;
+    const OrigU8 = globalThis.Uint8Array;
+    globalThis.Uint8Array = new Proxy(OrigU8, {
+      construct(target, args, newTarget) {
+        const inst = Reflect.construct(target, args, newTarget) as Uint8Array;
+        totalAlloc += inst.byteLength;
+        if (inst.byteLength > maxAlloc) maxAlloc = inst.byteLength;
+        return inst;
+      },
+    });
+    try {
+      const res = stripMarkers(r, from, to);
+      expect(res.text.length).toBeGreaterThan(0);
+    } finally {
+      globalThis.Uint8Array = OrigU8;
+    }
+    expect(maxAlloc).toBeLessThanOrEqual(to - from);
+    expect(totalAlloc).toBeLessThanOrEqual(to - from);
+  });
 });
 
 describe("looseRegex", () => {
