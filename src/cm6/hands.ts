@@ -3,7 +3,39 @@
 // variables the plugin sets, the language of a note and the font faces to load
 // are worked out here; styles.css does the rest.
 
+import { isSafeFamilyId } from "./colors";
 import { slug } from "./resolve";
+
+const UNSAFE_CSS_RE = /[;{}<>\\]|\/\*|\*\/|url\s*\(|@import/i;
+
+function hasControlChar(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x20 || c === 0x7f) return true;
+  }
+  return false;
+}
+
+function hasBalancedQuotes(s: string): boolean {
+  let q: '"' | "'" | null = null;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (q) {
+      if (ch === q) q = null;
+    } else if (ch === '"' || ch === "'") {
+      q = ch;
+    }
+  }
+  return q === null;
+}
+
+/** Return a trimmed CSS declaration value, or "" if it contains unsafe tokens or control characters. */
+export function sanitizeCssValue(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const v = raw.trim();
+  if (!v || hasControlChar(v) || UNSAFE_CSS_RE.test(v) || !hasBalancedQuotes(v)) return "";
+  return v;
+}
 
 export const ROLES = ["human", "ai", "quote"] as const;
 export type Role = (typeof ROLES)[number];
@@ -75,12 +107,15 @@ export function loadHands(saved: unknown): HandsSettings {
   const str = (v: unknown) => (typeof v === "string" ? v : "");
   const role = (v: unknown): HandsRole => {
     const r = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
-    const out: HandsRole = { stack: str(r.stack) };
-    for (const k of ["weight", "sizeAdjust", "letterSpacing", "features", "variations"] as const) if (str(r[k])) out[k] = str(r[k]);
+    const out: HandsRole = { stack: sanitizeCssValue(r.stack) };
+    for (const k of ["weight", "sizeAdjust", "letterSpacing", "features", "variations"] as const) {
+      const clean = sanitizeCssValue(r[k]);
+      if (clean) out[k] = clean;
+    }
     if (r.perScript && typeof r.perScript === "object") {
       const ps: Partial<Record<ScriptId, string>> = {};
       for (const id of SCRIPTS) {
-        const v = str((r.perScript as Record<string, unknown>)[id]);
+        const v = sanitizeCssValue((r.perScript as Record<string, unknown>)[id]);
         if (v) ps[id] = v;
       }
       if (Object.keys(ps).length) out.perScript = ps;
@@ -95,8 +130,15 @@ export function loadHands(saved: unknown): HandsSettings {
     groups[key] = { human: role(gg.human), ai: role(gg.ai), quote: role(gg.quote) };
   }
   groups.default ??= emptyGroup();
-  const record = (v: unknown) =>
-    Object.fromEntries(Object.entries(v && typeof v === "object" ? v : {}).filter((e): e is [string, string] => typeof e[1] === "string" && !!e[1].trim()));
+  const record = (v: unknown, keyOk?: (k: string) => boolean) => {
+    const out: Record<string, string> = {};
+    for (const [k, raw] of Object.entries(v && typeof v === "object" ? v : {})) {
+      if (keyOk && !keyOk(k)) continue;
+      const clean = sanitizeCssValue(raw);
+      if (clean) out[k] = clean;
+    }
+    return out;
+  };
   const tint = typeof s.tint === "number" && isFinite(s.tint) ? Math.min(MAX_TINT, Math.max(0, s.tint)) : DEFAULT_HANDS.tint;
   return {
     enabled: s.enabled === true,
@@ -104,17 +146,18 @@ export function loadHands(saved: unknown): HandsSettings {
     tint,
     langKey: str(s.langKey).trim() || DEFAULT_HANDS.langKey,
     groups,
-    familyFont: record(s.familyFont),
+    familyFont: record(s.familyFont, isSafeFamilyId),
     modelFont: record(s.modelFont),
     vaultFonts: Array.isArray(s.vaultFonts)
-      ? s.vaultFonts
-          .filter((f): f is VaultFont => !!f && typeof f.family === "string" && typeof f.path === "string" && !!f.family.trim() && !!f.path.trim())
-          .map((f) => ({
-            family: f.family,
-            path: f.path,
-            ...(typeof f.weight === "string" && f.weight ? { weight: f.weight } : {}),
-            ...(f.style === "italic" ? { style: f.style } : {}),
-          }))
+      ? s.vaultFonts.flatMap((f): VaultFont[] => {
+          if (!f || typeof f !== "object") return [];
+          const family = sanitizeCssValue((f as Partial<VaultFont>).family);
+          const path = str((f as Partial<VaultFont>).path);
+          if (!family || !path.trim()) return [];
+          const weight = sanitizeCssValue((f as Partial<VaultFont>).weight);
+          const style = (f as Partial<VaultFont>).style === "italic" ? "italic" : undefined;
+          return [{ family, path, ...(weight ? { weight } : {}), ...(style ? { style } : {}) }];
+        })
       : [],
   };
 }
@@ -315,12 +358,13 @@ const closed = (stack: string) => GENERIC.test(stack.split(",").pop()?.trim() ??
  */
 function groupVars(group: HandsGroup, tag: string, scope: "user" | "lang"): Record<string, string> {
   const out: Record<string, string> = {};
+  const safeTag = tag === "default" ? tag : (normalizeLang(tag) ?? "default");
   for (const role of ROLES) {
     const r = group[role];
-    const family = hasScripts(r) ? `"${scriptFamily(role, tag)}",` : "";
+    const family = hasScripts(r) ? `"${scriptFamily(role, safeTag)}",` : "";
     if (family && scope === "user") out[`--rk-user-script-${role}`] = family;
     for (const [field, word] of PROPS) {
-      const value = (r[field] ?? "").trim();
+      const value = sanitizeCssValue(r[field]);
       if (field === "stack" && scope === "lang") {
         const list = !value ? langFallback(role) : closed(value) ? value : `${value}, ${builtinFallback(role)}`;
         if (value || family) out[`--rk-lang-font-${role}`] = family ? `${family} ${list}` : list;
@@ -338,20 +382,26 @@ export function allGroupKeys(scope: "user" | "lang"): string[] {
 
 /** The variable that holds the AI font of a family, a model or a `@key`. */
 export function fontVar(kind: "fam" | "model" | "key", name: string): string {
-  return `--rk-font-${kind}-${kind === "fam" ? name : slug(name)}`;
+  return `--rk-font-${kind}-${kind === "fam" && isSafeFamilyId(name) ? name : slug(name)}`;
 }
 
 /** The variables on the body: the default group, the family and model fonts, the tint. Nothing while Hands is off. */
 export function handsBodyVars(h: HandsSettings): Record<string, string> {
   if (!h.enabled) return {};
+  const tint = typeof h.tint === "number" && Number.isFinite(h.tint) ? Math.min(MAX_TINT, Math.max(0, h.tint)) : DEFAULT_HANDS.tint;
   const out: Record<string, string> = {
-    "--rk-hands-tint": `${Math.min(MAX_TINT, Math.max(0, h.tint))}%`,
+    "--rk-hands-tint": `${tint}%`,
     ...groupVars(h.groups.default ?? emptyGroup(), "default", "user"),
   };
-  for (const [fam, stack] of Object.entries(h.familyFont)) if (stack.trim()) out[fontVar("fam", fam)] = leadStack(stack);
+  for (const [fam, stack] of Object.entries(h.familyFont)) {
+    if (!isSafeFamilyId(fam)) continue;
+    const clean = sanitizeCssValue(stack);
+    if (clean) out[fontVar("fam", fam)] = leadStack(clean);
+  }
   for (const [key, stack] of Object.entries(h.modelFont)) {
-    if (!stack.trim()) continue;
-    out[key.startsWith("@") ? fontVar("key", key.slice(1)) : fontVar("model", key)] = leadStack(stack);
+    const clean = sanitizeCssValue(stack);
+    if (!clean) continue;
+    out[key.startsWith("@") ? fontVar("key", key.slice(1)) : fontVar("model", key)] = leadStack(clean);
   }
   return out;
 }
@@ -368,9 +418,9 @@ type AiFonts = Pick<HandsSettings, "enabled" | "familyFont" | "modelFont">;
 /** The variable of the font AI text takes: its model's, its key's, or its family's, the first that is set. */
 function aiFontVar(h: AiFonts | undefined, id?: string, key?: string, family?: string): string | undefined {
   if (!h?.enabled) return undefined;
-  if (id && h.modelFont[id]?.trim()) return fontVar("model", id);
-  if (key && h.modelFont[`@${key}`]?.trim()) return fontVar("key", key);
-  if (family && h.familyFont[family]?.trim()) return fontVar("fam", family);
+  if (id && sanitizeCssValue(h.modelFont[id])) return fontVar("model", id);
+  if (key && sanitizeCssValue(h.modelFont[`@${key}`])) return fontVar("key", key);
+  if (family && isSafeFamilyId(family) && sanitizeCssValue(h.familyFont[family])) return fontVar("fam", family);
   return undefined;
 }
 
@@ -492,8 +542,12 @@ export function handsCss(h: HandsSettings, opts: { langGroups?: boolean } = {}):
   const out = [`body {\n${decls(body)}\n}`];
   // Classes stand in for the variables the plugin sets on each piece of AI text.
   // The family and model classes are for notes exported before the font classes.
-  for (const [fam, stack] of Object.entries(h.familyFont)) if (stack.trim()) out.push(`.rk-fam-${fam} { --rk-f: var(${fontVar("fam", fam)}),; }`);
-  for (const [id, stack] of Object.entries(h.modelFont)) if (stack.trim() && !id.startsWith("@")) out.push(`.rk-model-${slug(id)} { --rk-f: var(${fontVar("model", id)}),; }`);
+  for (const [fam, stack] of Object.entries(h.familyFont)) {
+    if (isSafeFamilyId(fam) && sanitizeCssValue(stack)) out.push(`.rk-fam-${fam} { --rk-f: var(${fontVar("fam", fam)}),; }`);
+  }
+  for (const [id, stack] of Object.entries(h.modelFont)) {
+    if (sanitizeCssValue(stack) && !id.startsWith("@")) out.push(`.rk-model-${slug(id)} { --rk-f: var(${fontVar("model", id)}),; }`);
+  }
   for (const v of Object.keys(body)) if (v.startsWith("--rk-font-")) out.push(`.${v.slice(2)} { --rk-f: var(${v}),; }`);
   if (opts.langGroups) out.push(...langRules(h));
   return out.join("\n");
@@ -517,13 +571,17 @@ const ZH_REGIONS: Record<string, string[]> = { "zh-Hant": ["TW", "HK", "MO"], "z
  */
 function langRules(h: HandsSettings): string[] {
   const keys = allGroupKeys("lang");
-  const tags = Object.keys(h.groups)
-    .filter((t) => t !== "default")
-    .sort((a, b) => a.split("-").length - b.split("-").length);
+  const validGroups = new Map<string, HandsGroup>();
+  for (const [raw, group] of Object.entries(h.groups)) {
+    if (raw === "default") continue;
+    const tag = normalizeLang(raw);
+    if (tag && !validGroups.has(tag)) validGroups.set(tag, group);
+  }
+  const tags = Array.from(validGroups.keys()).sort((a, b) => a.split("-").length - b.split("-").length);
   return tags.map((tag) => {
-    const also = (ZH_REGIONS[tag] ?? []).map((r) => `zh-${r}`).filter((t) => !(t in h.groups));
+    const also = (ZH_REGIONS[tag] ?? []).map((r) => `zh-${r}`).filter((t) => !validGroups.has(t));
     const sel = [tag, ...also].map((t) => `.rk-lang[lang|="${t}" i]`).join(", ");
-    const vars = groupVars(plainGroup(h.groups[tag]), tag, "lang");
+    const vars = groupVars(plainGroup(validGroups.get(tag)!), tag, "lang");
     return `${sel} {\n${decls(Object.fromEntries(keys.map((k) => [k, vars[k] ?? "initial"])))}\n}`;
   });
 }

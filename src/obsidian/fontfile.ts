@@ -39,6 +39,17 @@ async function table(data: ArrayBuffer, name: string): Promise<DataView | null> 
   return null;
 }
 
+const UNSAFE_FONT_FAMILY_RE = /[;{}<>\\"'`]|\/\*|\*\/|url\s*\(|@import/i;
+
+function isSafeFontFamily(name: string): boolean {
+  if (!name || UNSAFE_FONT_FAMILY_RE.test(name)) return false;
+  for (let i = 0; i < name.length; i++) {
+    const c = name.charCodeAt(i);
+    if (c < 0x20 || c === 0x7f) return false;
+  }
+  return true;
+}
+
 /** The family of a name table: the typographic family where there is one, else the family, in English where it has it. */
 function familyOf(names: DataView): string | null {
   const count = names.getUint16(2);
@@ -56,7 +67,7 @@ function familyOf(names: DataView): string | null {
     if (unicode) for (let k = 0; k + 1 < length; k += 2) name += String.fromCharCode(names.getUint16(offset + k));
     else for (let k = 0; k < length; k++) name += String.fromCharCode(names.getUint8(offset + k));
     name = name.trim();
-    if (!name) continue;
+    if (!isSafeFontFamily(name)) continue;
     // Typographic family first; then English, then any Unicode name, then Mac Roman.
     const rank = (id === 16 ? 0 : 4) + (platform === 3 && language === 0x409 ? 0 : unicode ? 1 : 2);
     if (!best || rank < best.rank) best = { rank, name };
