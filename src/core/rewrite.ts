@@ -3,6 +3,7 @@
 // the fewest inline markers, so adjacent islands merge and empty ones vanish.
 
 import { parseLine, scanInline, type Range } from "./inline";
+import { sliceResult } from "./parse";
 import { isTableRow, LEADER_RE, lineSyntax } from "./syntax";
 import type { Attr, LineContext, ParseResult, Segment } from "./types";
 
@@ -545,10 +546,25 @@ function lineIndex(r: ParseResult, pos: number): number {
   return lo;
 }
 
-/** The quotes written within a line, a person's and a model's (one quotation mark on each side, then the `[@key]`). */
-function quoteUnits(r: ParseResult): Array<{ from: number; contentFrom: number; contentTo: number; to: number }> {
-  const claims = r.claims.filter((c) => c.cite.from === c.to + 1).map((c) => ({ from: c.from - 1, contentFrom: c.from, contentTo: c.to, to: c.cite.to }));
-  return [...r.spans.filter((s) => s.type === "quote"), ...claims];
+function sliceByFrom<T extends { from: number }>(items: ReadonlyArray<T>, from: number, to: number): T[] {
+  let lo = 0;
+  let hi = items.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (items[mid].from < from) lo = mid + 1;
+    else hi = mid;
+  }
+  const out: T[] = [];
+  for (let i = lo; i < items.length && items[i].from <= to; i++) out.push(items[i]);
+  return out;
+}
+
+/** Inline quotes and inline claims overlapping `[from, to]`. */
+function quoteUnitsIn(r: ParseResult, from: number, to: number) {
+  const claims = sliceByFrom(r.claims, from, to)
+    .filter((c) => c.cite.from === c.to + 1)
+    .map((c) => ({ from: c.from - 1, contentFrom: c.from, contentTo: c.to, to: c.cite.to }));
+  return [...sliceByFrom(r.spans, from, to).filter((s) => s.type === "quote"), ...claims];
 }
 
 /** AI characters without a key take the key of AI characters right after them. */
@@ -577,12 +593,16 @@ export function keepOwners(
 ): { changes: TextChange[]; failed: number[] } {
   const len = change.insert.length;
   const shift = len - (change.to - change.from);
-  const claimCites = new Set(previous.claims.map((c) => c.cite.from));
+  const prevFromLine = previous.lines[lineIndex(previous, change.from)];
+  const prevToLine = previous.lines[lineIndex(previous, change.to)];
+  const scopeFrom = prevFromLine ? prevFromLine.from : 0;
+  const scopeTo = prevToLine ? prevToLine.to : 0;
+  const claimCites = new Set(sliceByFrom(previous.claims, scopeFrom, scopeTo).map((c) => c.cite.from));
   // A quote or a claim is written out as it is: an island in it stays part of it while both its markers do.
-  const units = quoteUnits(previous);
+  const units = quoteUnitsIn(previous, scopeFrom, scopeTo);
   const touched = (a: number, b: number) => (change.from === change.to ? a < change.from && change.from < b : change.from < b && a < change.to);
   const held = new Set<number>();
-  for (const s of previous.spans) {
+  for (const s of sliceByFrom(previous.spans, scopeFrom, scopeTo)) {
     if (s.type !== "marker" || !units.some((u) => u.contentFrom <= s.from && s.to <= u.contentTo)) continue;
     if (touched(s.from, s.contentFrom) || touched(s.contentTo, s.to)) continue;
     for (const [a, b] of [[s.from, s.contentFrom], [s.contentTo, s.to]]) for (let k = a; k < b; k++) held.add(k);
@@ -595,7 +615,7 @@ export function keepOwners(
     const lineCtx = after.lineContexts[n];
     const quoted = lineCtx.pair === "quote";
     const ctx: LineContext = quoted ? { ...lineCtx, base: { kind: "ai", explicit: false }, pair: "ai-block" } : lineCtx;
-    const text = after.text.slice(line.from, line.to);
+    const text = sliceResult(after, line.from, line.to);
     let bare = text.slice(0, ctx.prefix);
     const at: number[] = []; // offset in the bare line's content → position in `after`
     const want = new Map<number, Kept>();
@@ -619,7 +639,7 @@ export function keepOwners(
         } else if (s) want.set(p, keptOf(s.attr));
       }
       at.push(p);
-      bare += after.text[p];
+      bare += text[p - line.from];
     }
     if (!ok) {
       failed.push(n);
@@ -679,18 +699,21 @@ export function breakQuotes(r: ParseResult, change: TextChange, owners: Readonly
   let own = owners.slice();
   if (!insert.includes("\n")) return { change, owners: own };
   // An island in a quote is written out with it, so it closes and opens again the same way.
-  const units = quoteUnits(r);
-  const nested = r.spans.filter((s) => s.type === "marker" && units.some((u) => u.contentFrom <= s.from && s.to <= u.contentTo));
+  const line = r.lines[lineIndex(r, from)];
+  const scopeFrom = line ? line.from : 0;
+  const scopeTo = line ? line.to : 0;
+  const units = quoteUnitsIn(r, scopeFrom, scopeTo);
+  const nested = sliceByFrom(r.spans, scopeFrom, scopeTo).filter((s) => s.type === "marker" && units.some((u) => u.contentFrom <= s.from && s.to <= u.contentTo));
   const quotes = [...units, ...nested].filter((s) => s.contentFrom <= from && to <= s.contentTo).sort((a, b) => b.from - a.from);
   for (const q of quotes) {
-    const open = r.text.slice(q.from, q.contentFrom);
-    const close = r.text.slice(q.contentTo, q.to);
+    const open = sliceResult(r, q.from, q.contentFrom);
+    const close = sliceResult(r, q.contentTo, q.to);
     // The quotation marks are the text around the quote's (SPEC §4.1).
     const around = segmentAt(r, q.from);
     const markOwner = around ? keptOf(around.attr) : undefined;
     const pieces = insert.split("\n");
-    const before = r.text.slice(q.contentFrom, from);
-    const after = r.text.slice(to, q.contentTo);
+    const before = sliceResult(r, q.contentFrom, from);
+    const after = sliceResult(r, to, q.contentTo);
     const blank = (s: string) => !s.trim();
     const words = pieces.map((p, j) => !blank((j === 0 ? before : "") + p.slice(j === 0 ? 0 : leadOf(p)) + (j === pieces.length - 1 ? after : "")));
     if (!words.some(Boolean)) continue;
@@ -720,13 +743,13 @@ export function breakQuotes(r: ParseResult, change: TextChange, owners: Readonly
     });
     // A first or last line without words of the quote loses its mark, and keeps any space it had.
     if (!words[0]) {
-      const ws = r.text.slice(q.contentFrom, from);
+      const ws = sliceResult(r, q.contentFrom, from);
       out = ws + out;
       outOwners.unshift(...Array.from({ length: ws.length }, (): Kept | undefined => undefined));
       from = q.from;
     }
     if (!words[pieces.length - 1]) {
-      const ws = r.text.slice(to, q.contentTo);
+      const ws = sliceResult(r, to, q.contentTo);
       out += ws;
       for (let n = 0; n < ws.length; n++) outOwners.push(undefined);
       to = q.to;

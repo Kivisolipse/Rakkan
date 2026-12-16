@@ -34,10 +34,10 @@ import {
   keepOwners,
   keptOf,
   mayHaveMarkers,
-  parse,
   parseLine,
   rewriteCodeLine,
   rewriteLineDetailed,
+  sliceResult,
   type Attr,
   type InlineSpan,
   type Kept,
@@ -45,7 +45,7 @@ import {
   type ParseResult,
   type TextChange,
 } from "../core";
-import { parseField } from "./parsefield";
+import { parseField, updateParse } from "./parsefield";
 
 export interface AnnotateConfig {
   enabled(): boolean;
@@ -146,7 +146,7 @@ function declaredLength(r: ParseResult, fenceLine: number): number {
   let longest = 0;
   for (let i = fenceLine + 1; i < r.lineContexts.length && r.lineContexts[i].codeFence === fenceLine; i++) {
     const line = r.lines[i];
-    for (const m of r.text.slice(line.from, line.to).matchAll(/@+/g)) longest = Math.max(longest, m[0].length);
+    for (const m of sliceResult(r, line.from, line.to).matchAll(/@+/g)) longest = Math.max(longest, m[0].length);
   }
   return Math.max(2, longest + 1);
 }
@@ -434,13 +434,30 @@ function breakSpans(tr: Transaction, r: ParseResult, typed: boolean): Transactio
   const ctx = r.lineContexts[idx];
   if (!ctx || ctx.mode !== "prose" || only.from < line.from + ctx.prefix) return null;
   const around = spansOnLine(r, idx).filter((s) => s.contentFrom <= only.from && only.to <= s.contentTo);
-  const inClaim = r.claims.some((c) => c.cite.from === c.to + 1 && c.from <= only.from && only.to <= c.to);
+  let inClaim = false;
+  {
+    let lo = 0;
+    let hi = r.claims.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (r.claims[mid].from < line.from) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo; i < r.claims.length && r.claims[i].from <= line.to; i++) {
+      const c = r.claims[i];
+      if (c.cite.from === c.to + 1 && c.from <= only.from && only.to <= c.to) {
+        inClaim = true;
+        break;
+      }
+    }
+  }
   if (!around.length && !inClaim) return null;
   const owner: Kept = typed ? { owner: "human" } : around.length ? keptOf(innermost(around, only.from)!.attr) : (ownerAt(r, only.from) ?? { owner: "ai" });
   const owners = Array.from({ length: only.text.length }, () => owner);
   const { change, owners: own } = breakQuotes(r, { from: only.from, to: only.to, insert: only.text }, owners);
   const first = ChangeSet.of([change], doc.length);
-  const rest = ChangeSet.of(keepOwners(r, parse(first.apply(doc).toString()), change, (i) => own[i]).changes, first.newLength);
+  const midDoc = first.apply(doc);
+  const rest = ChangeSet.of(keepOwners(r, updateParse(r, first, midDoc), change, (i) => own[i]).changes, first.newLength);
   return {
     changes: first.compose(rest),
     selection: EditorSelection.cursor(rest.mapPos(change.from + change.insert.length, -1)),
@@ -479,15 +496,16 @@ function onlyMarks(r: ParseResult, from: number, to: number): boolean {
 function othersKept(r: ParseResult, idx: number, fromA: number, toA: number, typed: string, now: string): boolean {
   const ctx = r.lineContexts[idx];
   const line = r.lines[idx];
-  if (ctx.mode !== "prose" || !mayHaveMarkers(r.text.slice(line.from, line.to))) return true;
+  const oldText = sliceResult(r, line.from, line.to);
+  if (ctx.mode !== "prose" || !mayHaveMarkers(oldText)) return true;
   const tag = (ch: string, a: Attr) => (/\s/.test(ch) ? ch : ch + a.kind + (a.key && (a.explicit || a.kind === "quote") ? "@" + a.key : ""));
   const head: string[] = [];
   const tail: string[] = [];
   for (const s of segmentsIn(r, line.from, line.to)) {
     if (s.role !== "text") continue;
     for (let k = s.from; k < s.to; k++) {
-      if (k < fromA) head.push(tag(r.text[k], s.attr));
-      else if (k >= toA) tail.push(tag(r.text[k], s.attr));
+      if (k < fromA) head.push(tag(oldText[k - line.from], s.attr));
+      else if (k >= toA) tail.push(tag(oldText[k - line.from], s.attr));
     }
   }
   const got: string[] = [];
@@ -525,7 +543,7 @@ function extrasFor(tr: Transaction, r: ParseResult, typing: boolean): TextChange
       const lineB = newDoc.lineAt(fromB);
       if (single && !isCode && !othersKept(r, idx, fromA, toA, text, lineB.text)) {
         // Every character keeps the owner it had, and the typed text is the person's where it can be.
-        const kept = keepOwners(r, parse(newDoc.toString()), { from: fromA, to: toA, insert: text }, () => ({ owner: "human" }), { person: true });
+        const kept = keepOwners(r, updateParse(r, tr.changes, newDoc), { from: fromA, to: toA, insert: text }, () => ({ owner: "human" }), { person: true });
         if (!kept.failed.length) {
           usedLines.add(idx);
           extras.push(...kept.changes);
@@ -601,7 +619,7 @@ function extrasFor(tr: Transaction, r: ParseResult, typing: boolean): TextChange
     if (others || atLen < 2) continue;
     const fl = r.lines[fence];
     if (overlaps(tr.changes, fl.from, fl.to)) continue;
-    const m = new RegExp("\\s@{" + atLen + "}(?=\\s|$)").exec(r.text.slice(fl.from, fl.to));
+    const m = new RegExp("\\s@{" + atLen + "}(?=\\s|$)").exec(sliceResult(r, fl.from, fl.to));
     if (!m) continue;
     extras.push({
       from: tr.changes.mapPos(fl.from + m.index, 1),
@@ -641,7 +659,7 @@ function extrasFor(tr: Transaction, r: ParseResult, typing: boolean): TextChange
     return open !== close || (open && !whole(s.from, s.contentFrom)) || (close && !whole(s.contentTo, s.to));
   });
   if (only && orphan && !onlyMarks(r, only.from, only.to)) {
-    const kept = keepOwners(r, parse(newDoc.toString()), { from: only.from, to: only.to, insert: only.text });
+    const kept = keepOwners(r, updateParse(r, tr.changes, newDoc), { from: only.from, to: only.to, insert: only.text });
     if (!kept.failed.length) {
       const from = newDoc.lineAt(only.from).from;
       const to = newDoc.lineAt(only.from + only.text.length).to;
@@ -756,15 +774,15 @@ function relocateExtras(tr: Transaction, r: ParseResult): TextChange[] {
   }
   if (odd) return [];
 
-  const nr = parse(newDoc.toString());
+  const nr = updateParse(r, tr.changes, newDoc);
   const extras: TextChange[] = [];
   for (const [n, o] of from) {
     const oc = r.lineContexts[o];
     const nc = nr.lineContexts[n];
     if (!oc || !nc || oc.mode !== "prose" || nc.mode !== "prose" || oc.pair === "quote" || nc.pair === "quote") continue;
     if (oc.pair === nc.pair) continue;
-    const text = nr.text.slice(nr.lines[n].from, nr.lines[n].to);
-    if (!text.trim() || text !== r.text.slice(r.lines[o].from, r.lines[o].to)) continue;
+    const text = sliceResult(nr, nr.lines[n].from, nr.lines[n].to);
+    if (!text.trim() || text !== sliceResult(r, r.lines[o].from, r.lines[o].to)) continue;
 
     type Kept = { ch: string; owner: "ai" | "human"; key?: string };
     const found: { kept?: Kept[] } = {};
@@ -801,7 +819,7 @@ function relocateExtras(tr: Transaction, r: ParseResult): TextChange[] {
     const line = nr.lines[index];
     const nc = nr.lineContexts[index];
     if (!nc || nc.mode !== "prose" || nc.pair === "quote") continue;
-    const text = nr.text.slice(line.from, line.to);
+    const text = sliceResult(nr, line.from, line.to);
     const res = rewriteLineDetailed(text, nc, (chars) => {
       for (const c of chars) {
         const pos = line.from + nc.prefix + c.at;
@@ -854,7 +872,7 @@ function bumpExtras(tr: Transaction, r: ParseResult): TextChange[] {
     const more = "@".repeat(longest + 1 - atLen);
 
     const fl = r.lines[fence];
-    const decl = new RegExp("\\s@{" + atLen + "}(?=\\s|$)").exec(r.text.slice(fl.from, fl.to));
+    const decl = new RegExp("\\s@{" + atLen + "}(?=\\s|$)").exec(sliceResult(r, fl.from, fl.to));
     if (!decl || overlaps(tr.changes, fl.from, fl.to)) continue;
     extras.push({ from: tr.changes.mapPos(fl.from + decl.index + decl[0].length, -1), to: tr.changes.mapPos(fl.from + decl.index + decl[0].length, -1), insert: more });
     for (let i = fence + 1; i <= last; i++) {
