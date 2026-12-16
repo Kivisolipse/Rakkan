@@ -10,6 +10,7 @@
 // searchCursor, whose only caller is the find bar. A patch whose target is
 // missing is skipped, and its toggle is not shown.
 
+import type { EditorView } from "@codemirror/view";
 import { around } from "monkey-around";
 import { Component, MarkdownView, Notice, setIcon, setTooltip, type App, type Editor, type EditorPosition, type WorkspaceLeaf } from "obsidian";
 import { looseQuery, looseRegex, parse, replaceKeepingOwners } from "../core";
@@ -34,19 +35,76 @@ interface Range {
   to: EditorPosition;
 }
 
+interface Match {
+  from: number;
+  to: number;
+}
+
+/** First match in sorted `all` with `m.from >= target`. */
+function firstFromAtLeast(all: readonly Match[], target: number): Match | undefined {
+  let lo = 0;
+  let hi = all.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (all[mid].from < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return all[lo];
+}
+
+/** Last match in sorted `all` with `m.to <= target`. */
+function lastToAtMost(all: readonly Match[], target: number): Match | undefined {
+  let lo = 0;
+  let hi = all.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (all[mid].to <= target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo > 0 ? all[lo - 1] : undefined;
+}
+
+/** Count of matches in sorted `all` with `m.from <= target`. */
+function countFromAtMost(all: readonly Match[], target: number): number {
+  let lo = 0;
+  let hi = all.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (all[mid].from <= target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 /**
  * The find bar's cursor, matching across markers. Same shape and behaviour as
  * the editor's own (case-insensitive, from the selection on, wrapping round):
  * the find bar calls these methods and nothing else.
  */
-function looseCursor(editor: Editor, query: string) {
+export function looseCursor(editor: Editor, query: string) {
   const re = looseRegex(query);
-  const matches = () => Array.from(editor.getValue().matchAll(re), (m) => ({ from: m.index, to: m.index + m[0].length }));
-  const pos = (m: { from: number; to: number }): Range => ({ from: editor.offsetToPos(m.from), to: editor.offsetToPos(m.to) });
+  let cachedDoc: object | undefined;
+  let cachedText: string | undefined;
+  let cachedMatches: readonly Match[] = [];
+  const matches = (): readonly Match[] => {
+    const doc = (editor as unknown as { cm?: EditorView }).cm?.state?.doc;
+    if (doc !== undefined) {
+      if (doc === cachedDoc) return cachedMatches;
+      cachedDoc = doc;
+      cachedText = undefined;
+      return (cachedMatches = Array.from(editor.getValue().matchAll(re), (m) => ({ from: m.index, to: m.index + m[0].length })));
+    }
+    const text = editor.getValue();
+    if (text === cachedText) return cachedMatches;
+    cachedDoc = undefined;
+    cachedText = text;
+    return (cachedMatches = Array.from(text.matchAll(re), (m) => ({ from: m.index, to: m.index + m[0].length })));
+  };
+  const pos = (m: Match): Range => ({ from: editor.offsetToPos(m.from), to: editor.offsetToPos(m.to) });
   let from = editor.posToOffset(editor.getCursor("from"));
   let to = editor.posToOffset(editor.getCursor("to"));
   let current: Range | null = null;
-  const pick = (m?: { from: number; to: number }) => {
+  const pick = (m?: Match) => {
     if (!m) return (current = null);
     ({ from, to } = m);
     return (current = pos(m));
@@ -56,16 +114,16 @@ function looseCursor(editor: Editor, query: string) {
       if (!current) return [0, 0];
       const all = matches();
       const at = editor.posToOffset(current.from);
-      return [all.filter((m) => m.from <= at).length, all.length];
+      return [countFromAtMost(all, at), all.length];
     },
     current: () => current,
     findNext() {
       const all = matches();
-      return pick(all.find((m) => m.from >= to) ?? all[0]);
+      return pick(firstFromAtLeast(all, to) ?? all[0]);
     },
     findPrevious() {
       const all = matches();
-      return pick(all.filter((m) => m.to <= from).pop() ?? all[all.length - 1]);
+      return pick(lastToAtMost(all, from) ?? all[all.length - 1]);
     },
     findAll: () => matches().map(pos),
     replace(text: string, origin?: string) {
@@ -82,7 +140,7 @@ function looseCursor(editor: Editor, query: string) {
  * with it: its line is written anew, the typed text the user's, the rest with
  * the owners it had. Matches that cannot be replaced so are left as they are.
  */
-function applyEdits(editor: Editor, ms: Array<{ from: number; to: number }>, text: string, origin?: string) {
+function applyEdits(editor: Editor, ms: readonly Match[], text: string, origin?: string) {
   const value = editor.getValue();
   const crosses = (m: { from: number; to: number }) => /[&@]/.test(value.slice(m.from, m.to));
   const lineOf = (offset: number) => editor.offsetToPos(offset).line;
