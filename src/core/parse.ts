@@ -370,13 +370,6 @@ export class Parser {
   private commentMemo = new Map<string, boolean>();
   private syntaxMemo = new Map<string, Array<[number, number]>>();
 
-  /** Drop cached line results (they are rebuilt on demand). */
-  clear() {
-    this.memo.clear();
-    this.commentMemo.clear();
-    this.syntaxMemo.clear();
-  }
-
   private parseLineCached(text: string, ctx: LineCtx): LineResult {
     const key =
       `${ctx.mode}|${ctx.pair}|${ctx.base.kind}|${ctx.base.key ?? ""}|${ctx.base.block ?? ""}|` +

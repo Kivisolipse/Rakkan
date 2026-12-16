@@ -75,7 +75,6 @@ interface Item {
 }
 
 interface Group {
-  root: Element;
   items: Item[];
   text: string;
 }
@@ -88,7 +87,7 @@ function collectGroups(el: HTMLElement): Group[] {
     const root = (parent.closest(LEAF) && el.contains(parent.closest(LEAF)) ? parent.closest(LEAF) : el) as Element;
     let g = groups.get(root);
     if (!g) {
-      g = { root, items: [], text: "" };
+      g = { items: [], text: "" };
       groups.set(root, g);
       order.push(g);
     }
@@ -200,7 +199,7 @@ interface Cut {
 }
 
 /** Cut the dropped ranges out of the text nodes and wrap the others (coordinates of the joined text). */
-function wrapCuts(codeEl: Element, nodes: Text[], cuts: Cut[]) {
+function wrapCuts(nodes: Text[], cuts: Cut[]) {
   let start = 0;
   for (const node of nodes) {
     const len = node.data.length;
@@ -299,8 +298,8 @@ function renderCodeIslands(pre: HTMLElement, doc: ParseResult, fenceLine: number
       nodes.push(n as Text);
       joined += (n as Text).data;
     }
-    if (joined.startsWith(raw)) wrapCuts(codeEl, nodes, rawCuts);
-    else if (joined.startsWith(plain) && !codeEl.querySelector(".rk-code-island")) wrapCuts(codeEl, nodes, plainCuts);
+    if (joined.startsWith(raw)) wrapCuts(nodes, rawCuts);
+    else if (joined.startsWith(plain) && !codeEl.querySelector(".rk-code-island")) wrapCuts(nodes, plainCuts);
   };
 
   apply();

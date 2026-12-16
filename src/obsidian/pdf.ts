@@ -637,7 +637,7 @@ async function exportHtml(app: App, file: TFile, text: string, o: PdfOptions, de
       const k = holder.style.item(i);
       if (k.startsWith("--rk-lang-")) langVars.push(`${k}: ${holder.style.getPropertyValue(k)}`);
     }
-    const langStyle = langVars.join("; ").replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+    const langStyle = langVars.join("; ").replaceAll("&", "&amp;").replaceAll('"', "&quot;");
     const title = file.basename.replace(/[<&]/g, "");
     const page = [
       "<!doctype html>",

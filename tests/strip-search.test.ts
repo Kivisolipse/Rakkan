@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dropMarkerRuns, excerpt, findLoose, findPlain, findWithRegex, looseQuery, looseRegex, looseRegexSource, parse, replaceKeepingOwners, stripMarkers } from "../src/core";
+import { dropMarkerRuns, excerpt, findLoose, findPlain, findWithRegex, looseQuery, looseRegex, looseRegexSource, parse, plainIndex, replaceKeepingOwners, stripMarkers } from "../src/core";
 
 describe("stripMarkers", () => {
   it("removes inline markers and cites but keeps other syntax", () => {
@@ -325,5 +325,28 @@ describe("findWithRegex", () => {
   it("supports non-global RegExp for single-hit lookups", () => {
     const re = looseRegex("vault", "i");
     expect(findWithRegex("first **va**ult and second vault", re, 1)).toEqual([{ from: 8, to: 15 }]);
+  });
+});
+
+describe("plainIndex", () => {
+  it("handles empty maps", () => {
+    const empty = { text: "", map: [] };
+    expect(plainIndex(empty, 0)).toBe(0);
+    expect(plainIndex(empty, 5)).toBe(0);
+  });
+
+  it("maps exact matches, marker gaps, and end offsets", () => {
+    // Source: "人&&AI&&人" -> stripped: "人AI人", map: [0, 3, 4, 7]
+    const s = stripMarkers(parse("人&&AI&&人"));
+    expect(s.map).toEqual([0, 3, 4, 7]);
+    expect(plainIndex(s, 0)).toBe(0);
+    expect(plainIndex(s, 1)).toBe(1); // inside opening &&
+    expect(plainIndex(s, 2)).toBe(1); // inside opening &&
+    expect(plainIndex(s, 3)).toBe(1); // exact match 'A'
+    expect(plainIndex(s, 4)).toBe(2); // exact match 'I'
+    expect(plainIndex(s, 5)).toBe(3); // inside closing &&
+    expect(plainIndex(s, 7)).toBe(3); // exact match trailing '人'
+    expect(plainIndex(s, 8)).toBe(4); // end offset past last char
+    expect(plainIndex(s, 99)).toBe(4);
   });
 });

@@ -197,8 +197,8 @@ export function shouldWrapAIBlock(plain: string): boolean {
 }
 
 export function pasteAsAI(view: EditorView, text: string, signature?: string, key?: string): { failed: number } {
-  const plain = text.replace(/\r\n/g, "\n");
-  const sig = signature?.replace(/&&/g, "").trim();
+  const plain = text.replaceAll("\r\n", "\n");
+  const sig = signature?.replaceAll("&&", "").trim();
   if (sig && shouldWrapAIBlock(plain)) {
     const { state } = view;
     const { doc } = state;

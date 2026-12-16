@@ -1,20 +1,9 @@
 // Which font the browser actually draws with, found by drawing: the settings
 // preview and the what's-new window use it to tell a missing font.
 
-const GENERIC = new Set(["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "-apple-system", "blinkmacsystemfont", "math", "emoji", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded"]);
-/** A generic family: serif, sans-serif, system-ui and the like. */
-export const isGeneric = (name: string) => GENERIC.has(name.toLowerCase());
+import { cssFamily, familyList, isGeneric } from "../cm6/hands";
 
-/** A family name as CSS writes it. */
-export const cssFamily = (name: string) => (isGeneric(name) ? name : `"${name.replace(/["\\]/g, "\\$&")}"`);
-
-/** The families of a computed font-family, generic ones included. */
-export function familyList(css: string): string[] {
-  return css
-    .split(",")
-    .map((s) => s.trim().replace(/^(["'])(.*)\1$/, "$2").trim())
-    .filter(Boolean);
-}
+export { cssFamily, familyList, isGeneric };
 
 /** Draws text and sums up the pixels, to tell fonts apart without knowing their names. */
 export class Ink {

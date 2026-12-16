@@ -11,7 +11,7 @@
 
 import { around } from "monkey-around";
 import { Component, type App } from "obsidian";
-import { dropMarkerRuns, findPlain, mayHaveMarkers, parse, stripMarkers, type Stripped } from "../core";
+import { dropMarkerRuns, findPlain, mayHaveMarkers, parse, plainIndex, stripMarkers, type Stripped } from "../core";
 
 interface Match {
   match: string;
@@ -57,18 +57,6 @@ function plainOf(text: string): Stripped {
     plainCache.set(text, p);
   }
   return p;
-}
-
-/** The first character of the text without markers at or after source `offset`. */
-function plainIndex(p: Stripped, offset: number): number {
-  let lo = 0;
-  let hi = p.map.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (p.map[mid] < offset) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
 }
 
 /** Tokens of the text, plus those of the same text without markers. */

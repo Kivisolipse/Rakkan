@@ -3,7 +3,7 @@
 // the fewest inline markers, so adjacent islands merge and empty ones vanish.
 
 import { parseLine, scanInline, type Range } from "./inline";
-import { sliceResult } from "./parse";
+import { indexAt, sliceResult } from "./parse";
 import { isTableRow, LEADER_RE, lineSyntax } from "./syntax";
 import type { Attr, LineContext, ParseResult, Segment } from "./types";
 
@@ -265,20 +265,6 @@ export function setOwner(line: string, ctx: LineContext, from: number, to: numbe
   });
 }
 
-/**
- * Rewrite a line after changing ownership with `edit`. Atomic ranges touched
- * by a change take the changed owner as a whole.
- */
-export function rewriteLine(line: string, ctx: LineContext, edit: (chars: Char[]) => void): string | null {
-  return rewriteLineDetailed(line, ctx, edit)?.text ?? null;
-}
-
-export interface Rewritten {
-  text: string;
-  /** Offset in the new line of every visible character, by its offset in the old line. */
-  map: Map<number, number>;
-}
-
 export interface RewriteOptions {
   /** Atoms, by where they start in the line's content, that keep each character's owner instead. */
   split?: ReadonlySet<number>;
@@ -337,7 +323,33 @@ function atomGroups(content: string, chars: Char[]): Char[][] {
   return groups;
 }
 
-export function rewriteLineDetailed(line: string, ctx: LineContext, edit: (chars: Char[]) => void, opts: RewriteOptions = {}): Rewritten | null {
+/**
+ * Try serializing `chars` across the four `[escape, spacesInside]` passes in order,
+ * returning the first output that re-parses with the same ownership signature, or null.
+ */
+function trySerialize(chars: Char[], baseOwner: Owner, ctx: LineContext, units: boolean): string | null {
+  const want = signature(chars);
+  for (const [escape, spacesInside] of [
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true],
+  ]) {
+    const { text: out, added } = serialize(chars, baseOwner, escape, undefined, spacesInside);
+    const check = ownersOf(out, ctx, false, units);
+    if (!check) continue;
+    // Escaping adds backslashes; the comparison leaves them out.
+    const visible = check.filter((c) => !added.has(c.at));
+    if (signature(visible) === want) return out;
+  }
+  return null;
+}
+
+/**
+ * Rewrite a line after changing ownership with `edit`. Atomic ranges touched
+ * by a change take the changed owner as a whole.
+ */
+export function rewriteLine(line: string, ctx: LineContext, edit: (chars: Char[]) => void, opts: RewriteOptions = {}): string | null {
   if (ctx.mode !== "prose" || ctx.pair === "quote") return null;
   const { split, units = false, person = false } = opts;
   const prefix = line.slice(0, ctx.prefix);
@@ -389,25 +401,8 @@ export function rewriteLineDetailed(line: string, ctx: LineContext, edit: (chars
   joinWhitespace(chars, baseOwner);
   unify(chars);
 
-  const want = signature(chars);
-  for (const [escape, spacesInside] of [
-    [false, false],
-    [true, false],
-    [false, true],
-    [true, true],
-  ]) {
-    const { text: out, added } = serialize(chars, baseOwner, escape, undefined, spacesInside);
-    const check = ownersOf(out, ctx, false, units);
-    if (!check) continue;
-    // Escaping adds backslashes; the comparison leaves them out.
-    const visible = check.filter((c) => !added.has(c.at));
-    if (signature(visible) === want) {
-      const map = new Map<number, number>();
-      chars.forEach((c, i) => map.set(c.at + ctx.prefix, visible[i].at + ctx.prefix));
-      return { text: prefix + out, map };
-    }
-  }
-  return null;
+  const out = trySerialize(chars, baseOwner, ctx, units);
+  return out === null ? null : prefix + out;
 }
 
 /**
@@ -420,21 +415,8 @@ export function writeLine(prefix: string, given: ReadonlyArray<{ ch: string; own
   const baseOwner: Owner = ctx.pair === "ai-block" ? "ai" : "human";
   keepSyntaxOutside(chars, content, baseOwner);
   joinWhitespace(chars, baseOwner);
-  const want = signature(chars);
-  const lineCtx = { ...ctx, prefix: 0 };
-  for (const [escape, spacesInside] of [
-    [false, false],
-    [true, false],
-    [false, true],
-    [true, true],
-  ]) {
-    const { text: out, added } = serialize(chars, baseOwner, escape, undefined, spacesInside);
-    const check = ownersOf(out, lineCtx, false, true);
-    if (!check) continue;
-    const visible = check.filter((c) => !added.has(c.at));
-    if (signature(visible) === want) return prefix + out;
-  }
-  return null;
+  const out = trySerialize(chars, baseOwner, { ...ctx, prefix: 0 }, true);
+  return out === null ? null : prefix + out;
 }
 
 /** Smallest single replacement turning `a` into `b`. */
@@ -523,15 +505,8 @@ export function keptOf(a: Attr): Kept {
 
 /** The segment holding `pos`, if any. */
 function segmentAt(r: ParseResult, pos: number): Segment | undefined {
-  let lo = 0;
-  let hi = r.segments.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (r.segments[mid].from <= pos) lo = mid;
-    else hi = mid - 1;
-  }
-  const s = r.segments[lo];
-  return s && s.from <= pos && pos < s.to ? s : undefined;
+  const idx = indexAt(r.segments, pos);
+  return idx < 0 ? undefined : r.segments[idx];
 }
 
 /** The line holding `pos`. */
@@ -663,8 +638,8 @@ export function keepOwners(
     // AI text without a key right before AI text with one can't be written (`&&a&&&&b&&[@k]` is no span):
     // it takes the key, as when the text between two spans goes.
     const res =
-      rewriteLineDetailed(bare, ctx, edit, { units: true, person: opts.person }) ??
-      rewriteLineDetailed(
+      rewriteLine(bare, ctx, edit, { units: true, person: opts.person }) ??
+      rewriteLine(
         bare,
         ctx,
         (chars) => {
@@ -673,11 +648,11 @@ export function keepOwners(
         },
         { units: true, person: opts.person },
       );
-    if (!res) {
+    if (res === null) {
       failed.push(n);
       continue;
     }
-    for (const e of diffChanges(text, res.text)) changes.push({ from: line.from + e.from, to: line.from + e.to, insert: e.insert });
+    for (const e of diffChanges(text, res)) changes.push({ from: line.from + e.from, to: line.from + e.to, insert: e.insert });
   }
   return { changes, failed };
 }
@@ -765,7 +740,7 @@ export function breakQuotes(r: ParseResult, change: TextChange, owners: Readonly
  * an AI block or a cited blockquote. Code has no escapes and no links, so the declared run length is
  * the only thing that makes a marker.
  */
-export function rewriteCodeLine(line: string, ctx: LineContext, edit: (chars: Char[]) => void): Rewritten | null {
+export function rewriteCodeLine(line: string, ctx: LineContext, edit: (chars: Char[]) => void): string | null {
   if (ctx.mode !== "code" || ctx.atLen < 2) return null;
   // In a cited blockquote the unmarked code is the quoted author's and `@@` islands are the
   // person's: the same shape as an AI block, so it is rewritten as one.
@@ -778,7 +753,5 @@ export function rewriteCodeLine(line: string, ctx: LineContext, edit: (chars: Ch
   const out = serialize(chars, "ai", false, "@".repeat(ctx.atLen)).text;
   const check = ownersOf(out, ctx, true);
   if (!check || signature(check) !== signature(chars)) return null;
-  const map = new Map<number, number>();
-  chars.forEach((c, i) => map.set(c.at, check[i].at));
-  return { text: out, map };
+  return out;
 }

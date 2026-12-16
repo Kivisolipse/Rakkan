@@ -371,7 +371,7 @@ export class HandsPanel {
         b
           .setIcon("type")
           .setTooltip(t("选择字体"))
-          .onClick(() => this.pickFont(r.settingEl, g[role], tag, role)),
+          .onClick(() => this.pickFont(r.settingEl, g[role])),
       );
       r.addExtraButton((b) => {
         b.setIcon("sliders-horizontal")
@@ -388,7 +388,7 @@ export class HandsPanel {
   }
 
   /** A font for a role, put first in its stack: a file imported now, a font imported into the vault, or an installed one. */
-  private pickFont(el: HTMLElement, r: HandsRole, tag: string, role: Role) {
+  private pickFont(el: HTMLElement, r: HandsRole) {
     const byName = (a: string, b: string) => a.localeCompare(b);
     const vault = [...new Set(this.host.hands().vaultFonts.map((f) => f.family))].sort(byName);
     const items: PickItem[] = [{ kind: "import" }, ...vault.map((family) => ({ kind: "vault" as const, family }))];
