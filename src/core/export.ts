@@ -66,7 +66,8 @@ export interface PandocOptions {
   authorOf?(key: string): { name?: string; family?: string } | undefined;
 }
 
-const attr = (name: string, value: string | undefined) => (value ? ` ${name}="${value.replace(/["\r\n]/g, "'")}"` : "");
+const attr = (name: string, value: string | undefined) =>
+  value ? ` ${name}="${value.replace(/[\\"\r\n]/g, (c) => (c === "\\" ? "\\\\" : "'"))}"` : "";
 
 interface Edit {
   from: number;
