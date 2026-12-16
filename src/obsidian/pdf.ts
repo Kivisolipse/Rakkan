@@ -585,6 +585,11 @@ export async function previewPdf(app: App, file: TFile, text: string, o: PdfOpti
   }
 }
 
+/** Escape any case-insensitive `</style` sequence so embedded CSS cannot terminate a `<style>` element. */
+export function escapeStyleContent(css: string): string {
+  return css.replace(/<\/(style)/gi, "\\3c /$1");
+}
+
 /**
  * Where there is no way to print to a file (phones), write a page that opens in
  * any browser, which can print or save it as a PDF from there.
@@ -618,9 +623,9 @@ async function exportHtml(app: App, file: TFile, text: string, o: PdfOptions, de
       "blockquote { border-left: 3px solid #bbb; margin-left: 0; padding-left: 1em; color: #555; }",
       "table { border-collapse: collapse; } td, th { border: 1px solid #ccc; padding: .2em .6em; }",
       "img { max-width: 100%; }",
-      colors,
-      css,
-      hands.css,
+      escapeStyleContent(colors),
+      escapeStyleContent(css),
+      escapeStyleContent(hands.css),
       "/* Fixed backgrounds do not print: a rainbow runs across its own phrase. */",
       ".rk-style-rainbow { background-attachment: scroll !important; background-size: 100% 100% !important; background-position: 0 0 !important; }",
       "</style></head>",
