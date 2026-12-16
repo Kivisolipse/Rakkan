@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { codeBlockText, escapeMathDelimiters, fenceLines, parse } from "../src/core";
+import { codeBlockText, escapeMathDelimiters, fenceLines, parse, stripMarkers } from "../src/core";
 
 const FENCE = "```";
 
@@ -44,6 +44,42 @@ describe("codeBlockText", () => {
     expect(r.diagnostics).toEqual([]);
     expect(fenceLines(r, 4).map((l) => r.text.slice(l.from, l.to))).toEqual(["x^2 + @@\\beta@@"]);
     expect(codeBlockText(r, 4)!.plain).toBe("x^2 + \\beta");
+  });
+
+  it("matches per-line stripMarkers across mixed marked, unmarked, empty, and blockquote lines with zero Uint8Array allocations", () => {
+    const src = [
+      "&& Claude",
+      "",
+      "> " + FENCE + "ts @@ &&&",
+      "> const a = @@1@@;",
+      ">",
+      "> const b = 2;",
+      "> const c = @@3@@ + &&&4&&&;",
+      "> " + FENCE,
+      "",
+      "&&",
+    ].join("\r\n");
+    const r = parse(src);
+    const lines = fenceLines(r, 2);
+    const expectedPlain = lines.map((l) => stripMarkers(r, l.from, l.to).text).join("\n");
+    const expectedRaw = lines.map((l) => r.text.slice(l.from, l.to)).join("\n");
+
+    let allocCount = 0;
+    const OrigU8 = globalThis.Uint8Array;
+    globalThis.Uint8Array = new Proxy(OrigU8, {
+      construct(target, args, newTarget) {
+        allocCount++;
+        return Reflect.construct(target, args, newTarget);
+      },
+    });
+    let result: ReturnType<typeof codeBlockText>;
+    try {
+      result = codeBlockText(r, 2);
+    } finally {
+      globalThis.Uint8Array = OrigU8;
+    }
+    expect(allocCount).toBe(0);
+    expect(result).toEqual({ plain: expectedPlain, raw: expectedRaw });
   });
 });
 

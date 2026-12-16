@@ -82,8 +82,12 @@ const withPlainWords = (next: (text: string, opts?: object) => string[]) =>
     return out.concat(next.call(this, plain, opts).filter((w) => !seen.has(w)));
   };
 
+const REINDEX_CONCURRENCY = 16;
+
 export class OmnisearchCompat extends Component {
   private live = false;
+  private reindexing = false;
+  private reindexPending = false;
 
   constructor(private app: App) {
     super();
@@ -96,6 +100,7 @@ export class OmnisearchCompat extends Component {
 
   override onunload() {
     this.live = false;
+    this.reindexPending = false;
   }
 
   private hook() {
@@ -152,16 +157,57 @@ export class OmnisearchCompat extends Component {
     const api = (window as { omnisearch?: Partial<OmnisearchApi> }).omnisearch;
     const engine = plugin?.searchEngine;
     if (typeof api?.registerOnIndexed !== "function" || typeof engine?.addFromPaths !== "function") return;
-    const reindex = () => void this.reindex((paths) => engine.addFromPaths!(paths));
+    const reindex = () => this.scheduleReindex((paths) => engine.addFromPaths!(paths));
     api.registerOnIndexed(reindex);
     this.register(() => api.unregisterOnIndexed?.(reindex));
   }
 
+  /** Coalesce overlapping onIndexed callbacks so at most one vault scan runs at a time. */
+  private scheduleReindex(add: (paths: string[]) => Promise<void>) {
+    if (!this.live) return;
+    if (this.reindexing) {
+      this.reindexPending = true;
+      return;
+    }
+    this.reindexing = true;
+    void this.runReindexLoop(add);
+  }
+
+  private async runReindexLoop(add: (paths: string[]) => Promise<void>) {
+    try {
+      do {
+        this.reindexPending = false;
+        await this.reindex(add);
+      } while (this.live && this.reindexPending);
+    } finally {
+      this.reindexing = false;
+      this.reindexPending = false;
+    }
+  }
+
   /** Add the notes with markers again, so the index has their whole words. */
   private async reindex(add: (paths: string[]) => Promise<void>) {
+    const files = this.app.vault.getMarkdownFiles();
+    if (!files.length) return;
+    const flags = new Uint8Array(files.length);
+    let next = 0;
+    const worker = async () => {
+      while (this.live) {
+        const i = next++;
+        if (i >= files.length) return;
+        try {
+          if (mayHaveMarkers(await this.app.vault.cachedRead(files[i]))) flags[i] = 1;
+        } catch {
+          // A note can be deleted mid-scan; skip it without aborting the pool.
+        }
+      }
+    };
+    const workers = Math.min(REINDEX_CONCURRENCY, files.length);
+    await Promise.all(Array.from({ length: workers }, worker));
+    if (!this.live) return;
     const marked: string[] = [];
-    for (const file of this.app.vault.getMarkdownFiles()) {
-      if (mayHaveMarkers(await this.app.vault.cachedRead(file))) marked.push(file.path);
+    for (let i = 0; i < files.length; i++) {
+      if (flags[i]) marked.push(files[i].path);
     }
     if (this.live && marked.length) await add(marked);
   }

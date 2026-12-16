@@ -45,8 +45,6 @@ export { parseField };
 // ── Lookups cached per parse result ────────────────────────────────────
 
 interface Index {
-  /** Marker start offset → span it belongs to. */
-  spanAt: Map<number, InlineSpan>;
   resolved: Map<Attr, Resolved | null>;
   styles: StyleSettings | null;
 }
@@ -55,19 +53,44 @@ const indexes = new WeakMap<ParseResult, Index>();
 function indexOf(r: ParseResult, styles: StyleSettings): Index {
   let ix = indexes.get(r);
   if (!ix || ix.styles !== styles) {
-    const spanAt = new Map<number, InlineSpan>();
-    for (const s of r.spans) {
+    ix = { resolved: new Map(), styles };
+    indexes.set(r, ix);
+  }
+  return ix;
+}
+
+/** First span whose `from` is `>= pos`. */
+function firstSpan(spans: ReadonlyArray<InlineSpan>, pos: number): number {
+  let lo = 0;
+  let hi = spans.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (spans[mid].from < pos) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** Marker start offset → span for spans overlapping the visible ranges. */
+export function visibleSpanAt(state: EditorState, r: ParseResult, ranges: readonly { from: number; to: number }[]): Map<number, InlineSpan> {
+  const spanAt = new Map<number, InlineSpan>();
+  for (const vr of ranges) {
+    // Inline spans never cross lines, so starting at vr.from's line start catches any enclosing span.
+    const lineStart = state.doc.lineAt(vr.from).from;
+    for (let i = firstSpan(r.spans, lineStart); i < r.spans.length; i++) {
+      const s = r.spans[i];
+      if (s.from >= vr.to) break;
+      if (s.to <= vr.from) continue;
       spanAt.set(s.from, s);
       spanAt.set(s.contentTo, s);
       if (s.to > s.contentTo) {
         // Cite after the closing marker / quote, possibly after one space.
-        for (let k = s.contentTo + 1; k < s.to; k++) if (r.text[k] === "[") spanAt.set(k, s);
+        const tail = state.sliceDoc(s.contentTo + 1, s.to);
+        for (let k = 0; k < tail.length; k++) if (tail[k] === "[") spanAt.set(s.contentTo + 1 + k, s);
       }
     }
-    ix = { spanAt, resolved: new Map(), styles };
-    indexes.set(r, ix);
   }
-  return ix;
+  return spanAt;
 }
 
 function resolvedFor(ix: Index, r: ParseResult, attr: Attr, styles: StyleSettings) {
@@ -82,6 +105,30 @@ function firstSegment(segs: Segment[], pos: number): number {
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
     if (segs[mid].to <= pos) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** First line that ends after `pos`. */
+function firstLineEndingAfter(lines: ParseResult["lines"], pos: number): number {
+  let lo = 0;
+  let hi = lines.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (lines[mid].to <= pos) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** First span that starts at or after `pos`. */
+function firstSpanStartingAt(spans: InlineSpan[], pos: number): number {
+  let lo = 0;
+  let hi = spans.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (spans[mid].from < pos) lo = mid + 1;
     else hi = mid;
   }
   return lo;
@@ -114,6 +161,7 @@ function build(view: EditorView, cfg: RakkanEditorConfig): DecorationSet {
   const r = state.field(parseField);
   const styles = cfg.styles();
   const ix = indexOf(r, styles);
+  const spanAt = visibleSpanAt(state, r, view.visibleRanges);
   const hide = cfg.hideMarkers(state);
   const out: Range<Decoration>[] = [];
 
@@ -134,7 +182,7 @@ function build(view: EditorView, cfg: RakkanEditorConfig): DecorationSet {
         case "open":
         case "close":
         case "cite": {
-          const span = ix.spanAt.get(s.from);
+          const span = spanAt.get(s.from);
           const show = !hide || !span || touches(state, span.from, span.to);
           out.push((show ? markDeco("rk-mark") : hidden).range(s.from, s.to));
           break;
@@ -216,16 +264,20 @@ export function rangePayload(r: ParseResult, from: number, to: number): ClipPayl
   const st = stripMarkers(r, from, to);
   let owners = "";
   const keys: Array<[number, number, string]> = [];
-  st.map.forEach((pos, i) => {
-    const s = r.segments[firstSegment(r.segments, pos)];
+  const segs = r.segments;
+  let segIdx = st.map.length ? firstSegment(segs, st.map[0]) : segs.length;
+  for (let i = 0; i < st.map.length; i++) {
+    const pos = st.map[i];
+    while (segIdx < segs.length && segs[segIdx].to <= pos) segIdx++;
+    const s = segs[segIdx];
     const attr = s && s.from <= pos ? s.attr : null;
     owners += attr?.kind === "ai" ? "A" : "H";
     const key = attr && keptOf(attr).key;
-    if (!key) return;
+    if (!key) continue;
     const last = keys[keys.length - 1];
     if (last && last[1] === i && last[2] === key) last[1] = i + 1;
     else keys.push([i, i + 1, key]);
-  });
+  }
   // A quote keeps its source when both its quotation marks are copied, a cited blockquote when its `[@key]` line is.
   const placeOf = (pos: number) => {
     let lo = 0;
@@ -240,17 +292,29 @@ export function rangePayload(r: ParseResult, from: number, to: number): ClipPayl
   const cites: Array<[number, string]> = [];
   const cite = (a: number, b: number) => cites.push([placeOf(a), r.text.slice(a, b)]);
   const quoteEnds = new Set<number>();
-  for (const q of r.spans) {
-    if (q.type !== "quote") continue;
-    quoteEnds.add(q.to);
-    if (from <= q.from && q.contentTo < to) cite(r.text.indexOf("[@", q.contentTo), q.to);
+  // Spans never cross line boundaries, so any span with `to > from` starts at or after the start of the first line ending after `from`.
+  const lineIdx = firstLineEndingAfter(r.lines, from);
+  if (lineIdx < r.lines.length) {
+    const spanStart = firstSpanStartingAt(r.spans, r.lines[lineIdx].from);
+    for (let i = spanStart; i < r.spans.length; i++) {
+      const q = r.spans[i];
+      if (q.from >= to) break;
+      if (q.type !== "quote") continue;
+      if (q.to > from) quoteEnds.add(q.to);
+      if (from <= q.from && q.contentTo < to) cite(r.text.indexOf("[@", q.contentTo), q.to);
+    }
   }
   for (const c of r.claims) {
+    if (c.cite.from < from || c.to >= to) continue;
     const inline = !r.text.slice(c.from, c.cite.from).includes("\n");
     if (inline ? from < c.from && c.to < to : from <= c.cite.from && c.cite.to <= to) cite(c.cite.from, c.cite.to);
   }
-  for (const s of r.segments) {
-    if (s.mark === "cite" && s.attr.kind === "quote" && !quoteEnds.has(s.to) && from <= s.from && s.to <= to) cite(s.from, s.to);
+  for (let i = firstSegment(segs, from); i < segs.length; i++) {
+    const s = segs[i];
+    if (s.from >= to) break;
+    if (s.mark === "cite" && s.attr.kind === "quote" && !quoteEnds.has(s.to) && from <= s.from && s.to <= to) {
+      cite(s.from, s.to);
+    }
   }
   cites.sort((a, b) => a[0] - b[0]);
   return { plain: st.text, owners, ...(keys.length ? { keys } : {}), ...(cites.length ? { cites } : {}) };
@@ -347,6 +411,14 @@ function pasteHandler(e: ClipboardEvent, view: EditorView) {
 // ── Collapsing block lines ──────────────────────────────────────────────
 
 const BLANK = /^\s*$/;
+const blockHidden = Decoration.replace({ block: true });
+
+interface CollapsibleRange {
+  from: number;
+  to: number;
+}
+
+const collapsibleRangeCache = new WeakMap<ParseResult, CollapsibleRange[]>();
 
 /**
  * Ranges to collapse away from the cursor: each block opener with the blank
@@ -354,10 +426,12 @@ const BLANK = /^\s*$/;
  * line on the outer side stays as the paragraph break, so the text around a
  * block keeps its normal spacing.
  */
-function collapsibleRanges(state: EditorState): Array<{ from: number; to: number }> {
-  const { doc } = state;
+function collapsibleRanges(state: EditorState): CollapsibleRange[] {
   const r = state.field(parseField);
-  const out: Array<{ from: number; to: number }> = [];
+  const cached = collapsibleRangeCache.get(r);
+  if (cached) return cached;
+  const { doc } = state;
+  const out: CollapsibleRange[] = [];
   const blank = (n: number) => BLANK.test(doc.line(n).text);
   for (const b of r.blocks) {
     const open = b.openLine + 1;
@@ -374,18 +448,66 @@ function collapsibleRanges(state: EditorState): Array<{ from: number; to: number
   }
   // Merge ranges that touch (an empty block collapses as one piece).
   out.sort((a, b) => a.from - b.from);
-  const merged: typeof out = [];
+  const merged: CollapsibleRange[] = [];
   for (const x of out) {
     const last = merged[merged.length - 1];
     if (last && x.from <= last.to + 1) last.to = Math.max(last.to, x.to);
     else merged.push({ ...x });
   }
+  collapsibleRangeCache.set(r, merged);
   return merged;
+}
+
+/** Sorted, deduplicated indices into `ranges` that touch any selection range. */
+function touchedRangeIndices(state: EditorState, ranges: readonly CollapsibleRange[]): number[] {
+  const touched: number[] = [];
+  if (!ranges.length) return touched;
+  const selRanges = state.selection.ranges;
+  for (const sel of selRanges) {
+    let lo = 0;
+    let hi = ranges.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (ranges[mid].to < sel.from) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo; i < ranges.length && ranges[i].from <= sel.to; i++) {
+      touched.push(i);
+    }
+  }
+  if (touched.length > 1 && selRanges.length > 1) {
+    touched.sort((a, b) => a - b);
+    let w = 1;
+    for (let i = 1; i < touched.length; i++) {
+      if (touched[i] !== touched[w - 1]) touched[w++] = touched[i];
+    }
+    touched.length = w;
+  }
+  return touched;
+}
+
+function sameIndices(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function buildCollapseDecorations(ranges: readonly CollapsibleRange[], touched: readonly number[]): DecorationSet {
+  const decos: Range<Decoration>[] = [];
+  let t = 0;
+  for (let i = 0; i < ranges.length; i++) {
+    if (t < touched.length && touched[t] === i) {
+      t++;
+      continue;
+    }
+    decos.push(blockHidden.range(ranges[i].from, ranges[i].to));
+  }
+  return Decoration.set(decos);
 }
 
 const collapsedCache = new WeakMap<EditorState, DecorationSet>();
 
-function collapsedAt(state: EditorState, pos: number): boolean {
+export function collapsedAt(state: EditorState, pos: number): boolean {
   const set = collapsedCache.get(state);
   if (!set) return false;
   let hit = false;
@@ -396,20 +518,53 @@ function collapsedAt(state: EditorState, pos: number): boolean {
   return hit;
 }
 
+interface CollapseState {
+  set: DecorationSet;
+  hide: boolean;
+  touched: number[];
+}
+
 function collapseField(cfg: RakkanEditorConfig) {
-  const compute = (state: EditorState): DecorationSet => {
-    let set = Decoration.none;
-    if (cfg.hideMarkers(state)) {
-      const ranges = collapsibleRanges(state).filter((x) => !touches(state, x.from, x.to));
-      set = Decoration.set(ranges.map((x) => Decoration.replace({ block: true }).range(x.from, x.to)));
+  const compute = (state: EditorState): CollapseState => {
+    const hide = cfg.hideMarkers(state);
+    if (!hide) {
+      collapsedCache.set(state, Decoration.none);
+      return { set: Decoration.none, hide: false, touched: [] };
     }
+    const ranges = collapsibleRanges(state);
+    const touched = touchedRangeIndices(state, ranges);
+    const set = buildCollapseDecorations(ranges, touched);
     collapsedCache.set(state, set);
-    return set;
+    return { set, hide: true, touched };
   };
-  return StateField.define<DecorationSet>({
+  return StateField.define<CollapseState>({
     create: compute,
-    update: (_v, tr) => compute(tr.state),
-    provide: (f) => EditorView.decorations.from(f),
+    update(prev, tr) {
+      const hide = cfg.hideMarkers(tr.state);
+      if (!hide) {
+        if (!prev.hide) {
+          collapsedCache.set(tr.state, prev.set);
+          return prev;
+        }
+        collapsedCache.set(tr.state, Decoration.none);
+        return { set: Decoration.none, hide: false, touched: [] };
+      }
+      const refreshed = tr.effects.some((e) => e.is(refreshEffect));
+      if (prev.hide && !tr.docChanged && !tr.selection && !refreshed) {
+        collapsedCache.set(tr.state, prev.set);
+        return prev;
+      }
+      const ranges = collapsibleRanges(tr.state);
+      const touched = touchedRangeIndices(tr.state, ranges);
+      if (prev.hide && !tr.docChanged && !refreshed && sameIndices(touched, prev.touched)) {
+        collapsedCache.set(tr.state, prev.set);
+        return prev;
+      }
+      const set = buildCollapseDecorations(ranges, touched);
+      collapsedCache.set(tr.state, set);
+      return { set, hide: true, touched };
+    },
+    provide: (f) => EditorView.decorations.from(f, (v) => v.set),
   });
 }
 
