@@ -4,6 +4,7 @@
 // A note edited after its markers were removed no longer matches its hash and
 // cannot be restored: there is no telling where its markers would go.
 
+import { applyEdits } from "./edits";
 import { plainWithMap, type PlainOptions } from "./export";
 import { sha256Hex } from "./ia";
 
@@ -51,12 +52,11 @@ export function plainHash(text: string): string {
 }
 
 export function applyArchiveEdits(plain: string, edits: ArchiveEdit[]): string {
-  let out = plain;
-  for (let i = edits.length - 1; i >= 0; i--) {
-    const [at, length, text] = edits[i];
-    out = out.slice(0, at) + text + out.slice(at + length);
-  }
-  return out;
+  if (!edits.length) return plain;
+  return applyEdits(
+    plain,
+    edits.map(([at, length, text]) => ({ from: at, to: at + length, insert: text })),
+  );
 }
 
 /**
