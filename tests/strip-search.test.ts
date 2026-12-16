@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dropMarkerRuns, excerpt, findLoose, findPlain, looseQuery, looseRegex, looseRegexSource, parse, replaceKeepingOwners, stripMarkers } from "../src/core";
+import { dropMarkerRuns, excerpt, findLoose, findPlain, findWithRegex, looseQuery, looseRegex, looseRegexSource, parse, replaceKeepingOwners, stripMarkers } from "../src/core";
 
 describe("stripMarkers", () => {
   it("removes inline markers and cites but keeps other syntax", () => {
@@ -308,5 +308,22 @@ describe("dropMarkerRuns", () => {
   it("drops markers from a fragment and keeps code operators", () => {
     expect(dropMarkerRuns("分页@@机制@@，&&AI 写的&&[@claude]")).toBe("分页机制，AI 写的");
     expect(dropMarkerRuns("if (a && b)")).toBe("if (a && b)");
+  });
+});
+
+describe("findWithRegex", () => {
+  it("matches identically to findLoose and safely reuses a global RegExp across calls", () => {
+    const re = looseRegex("分页机制");
+    const a = "第一处分页**机制**，第二处分&&页@@机制。";
+    const b = "另一篇：[[分页]]机制";
+    expect(findWithRegex(a, re)).toEqual(findLoose(a, "分页机制"));
+    expect(findWithRegex(b, re)).toEqual(findLoose(b, "分页机制"));
+    expect(findWithRegex(a, re, 1)).toEqual(findLoose(a, "分页机制", 1));
+    expect(findWithRegex(a, re, 0)).toEqual([]);
+  });
+
+  it("supports non-global RegExp for single-hit lookups", () => {
+    const re = looseRegex("vault", "i");
+    expect(findWithRegex("first **va**ult and second vault", re, 1)).toEqual([{ from: 8, to: 15 }]);
   });
 });
