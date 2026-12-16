@@ -217,11 +217,20 @@ function humanCodes(r: ParseResult, map: number[]): string {
 
 /** Human-written characters (not whitespace) that `revised` no longer has. */
 function humanLost(original: string, revised: string): number {
-  const a = stripMarkers(parse(original));
+  const parsed = parse(original);
+  const a = stripMarkers(parsed);
   const b = stripMarkers(parse(revised));
-  const codes = humanCodes(parse(original), a.map);
+  const codes = humanCodes(parsed, a.map);
   const carried = carryOwners(a.text, codes, b.text);
-  const count = (text: string, owners: string) => [...text].filter((ch, i) => owners[i] === "H" && /\S/.test(ch)).length;
+  const count = (text: string, owners: string) => {
+    let n = 0;
+    let off = 0;
+    for (const ch of text) {
+      if (owners[off] === "H" && /\S/.test(ch)) n++;
+      off += ch.length;
+    }
+    return n;
+  };
   return Math.max(0, count(a.text, codes) - count(b.text, carried.owners));
 }
 
