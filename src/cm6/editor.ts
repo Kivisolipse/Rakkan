@@ -87,6 +87,30 @@ function firstSegment(segs: Segment[], pos: number): number {
   return lo;
 }
 
+/** First line that ends after `pos`. */
+function firstLineEndingAfter(lines: ParseResult["lines"], pos: number): number {
+  let lo = 0;
+  let hi = lines.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (lines[mid].to <= pos) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** First span that starts at or after `pos`. */
+function firstSpanStartingAt(spans: InlineSpan[], pos: number): number {
+  let lo = 0;
+  let hi = spans.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (spans[mid].from < pos) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 // ── Decorations ─────────────────────────────────────────────────────────
 
 const markCache = new Map<string, Decoration>();
@@ -216,16 +240,20 @@ export function rangePayload(r: ParseResult, from: number, to: number): ClipPayl
   const st = stripMarkers(r, from, to);
   let owners = "";
   const keys: Array<[number, number, string]> = [];
-  st.map.forEach((pos, i) => {
-    const s = r.segments[firstSegment(r.segments, pos)];
+  const segs = r.segments;
+  let segIdx = st.map.length ? firstSegment(segs, st.map[0]) : segs.length;
+  for (let i = 0; i < st.map.length; i++) {
+    const pos = st.map[i];
+    while (segIdx < segs.length && segs[segIdx].to <= pos) segIdx++;
+    const s = segs[segIdx];
     const attr = s && s.from <= pos ? s.attr : null;
     owners += attr?.kind === "ai" ? "A" : "H";
     const key = attr && keptOf(attr).key;
-    if (!key) return;
+    if (!key) continue;
     const last = keys[keys.length - 1];
     if (last && last[1] === i && last[2] === key) last[1] = i + 1;
     else keys.push([i, i + 1, key]);
-  });
+  }
   // A quote keeps its source when both its quotation marks are copied, a cited blockquote when its `[@key]` line is.
   const placeOf = (pos: number) => {
     let lo = 0;
@@ -240,17 +268,29 @@ export function rangePayload(r: ParseResult, from: number, to: number): ClipPayl
   const cites: Array<[number, string]> = [];
   const cite = (a: number, b: number) => cites.push([placeOf(a), r.text.slice(a, b)]);
   const quoteEnds = new Set<number>();
-  for (const q of r.spans) {
-    if (q.type !== "quote") continue;
-    quoteEnds.add(q.to);
-    if (from <= q.from && q.contentTo < to) cite(r.text.indexOf("[@", q.contentTo), q.to);
+  // Spans never cross line boundaries, so any span with `to > from` starts at or after the start of the first line ending after `from`.
+  const lineIdx = firstLineEndingAfter(r.lines, from);
+  if (lineIdx < r.lines.length) {
+    const spanStart = firstSpanStartingAt(r.spans, r.lines[lineIdx].from);
+    for (let i = spanStart; i < r.spans.length; i++) {
+      const q = r.spans[i];
+      if (q.from >= to) break;
+      if (q.type !== "quote") continue;
+      if (q.to > from) quoteEnds.add(q.to);
+      if (from <= q.from && q.contentTo < to) cite(r.text.indexOf("[@", q.contentTo), q.to);
+    }
   }
   for (const c of r.claims) {
+    if (c.cite.from < from || c.to >= to) continue;
     const inline = !r.text.slice(c.from, c.cite.from).includes("\n");
     if (inline ? from < c.from && c.to < to : from <= c.cite.from && c.cite.to <= to) cite(c.cite.from, c.cite.to);
   }
-  for (const s of r.segments) {
-    if (s.mark === "cite" && s.attr.kind === "quote" && !quoteEnds.has(s.to) && from <= s.from && s.to <= to) cite(s.from, s.to);
+  for (let i = firstSegment(segs, from); i < segs.length; i++) {
+    const s = segs[i];
+    if (s.from >= to) break;
+    if (s.mark === "cite" && s.attr.kind === "quote" && !quoteEnds.has(s.to) && from <= s.from && s.to <= to) {
+      cite(s.from, s.to);
+    }
   }
   cites.sort((a, b) => a[0] - b[0]);
   return { plain: st.text, owners, ...(keys.length ? { keys } : {}), ...(cites.length ? { cites } : {}) };
