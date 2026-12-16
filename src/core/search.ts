@@ -1,4 +1,4 @@
-import { rewriteLineDetailed, writeLine, type Char, type Owner } from "./rewrite";
+import { rewriteLine, writeLine, type Char, type Owner } from "./rewrite";
 import type { Stripped } from "./strip";
 import type { LineContext } from "./types";
 
@@ -95,7 +95,7 @@ export function findPlain(p: Stripped, query: string, limit = 1000): PlainHit[] 
  */
 export function replaceKeepingOwners(line: string, ctx: LineContext, ranges: ReadonlyArray<{ from: number; to: number }>, text: string): string | null {
   const got: { chars?: Char[] } = {};
-  rewriteLineDetailed(line, ctx, (chars) => (got.chars = chars.map((c) => ({ ...c }))));
+  rewriteLine(line, ctx, (chars) => (got.chars = chars.map((c) => ({ ...c }))));
   const chars = got.chars;
   if (!chars || chars.some((c) => c.fixed)) return null;
   const typed = Array.from(text, (ch): { ch: string; owner: Owner } => ({ ch, owner: "human" }));

@@ -49,9 +49,6 @@ export interface Resolved {
   style?: string;
   /** Who wrote it, for tooltips. */
   label: string;
-  /** Model ID when known. */
-  id?: string;
-  family?: string;
 }
 
 export const slug = (s: string) =>
@@ -100,7 +97,6 @@ export function resolve(attr: Attr, doc: Doc, s: StyleSettings): Resolved | null
       label: author?.name ?? (key ? `@${key}` : t("引用")),
     };
     if (!author) return out;
-    if (author.id) out.id = author.id;
     if (author.kind === "source") out.cls += " rk-source";
     if (author.color) out.style = colorStyle(author.color, author.color2);
     else if (author.kind === "source") out.style = undefined;
@@ -137,7 +133,5 @@ export function resolve(attr: Attr, doc: Doc, s: StyleSettings): Resolved | null
     // A page without the plugin keeps classes, not styles: handsCss gives this class the same font.
     out.cls += ` ${aiFontClass(s.hands, id, attr.key, fam?.id)}`;
   }
-  if (id) out.id = id;
-  if (fam) out.family = fam.id;
   return out;
 }

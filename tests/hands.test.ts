@@ -4,9 +4,11 @@ import { describe, expect, it } from "vitest";
 import {
   aiFontRef,
   allGroupKeys,
+  cssFamily,
   DEFAULT_HANDS,
   emptyGroup,
   faceSpecs,
+  familyList,
   appNoteLang,
   notePreset,
   fontVar,
@@ -16,6 +18,7 @@ import {
   handsBodyVars,
   handsCss,
   handsLangVars,
+  isGeneric,
   loadHands,
   localNames,
   matchGroup,
@@ -24,7 +27,9 @@ import {
   PRESET_STACKS,
   presetFor,
   presetGroup,
+  quoteCss,
   scriptFamily,
+  splitStack,
   stackFamilies,
   ungateHands,
   type HandsGroup,
@@ -116,6 +121,25 @@ describe("hands variables", () => {
     expect(v[fontVar("fam", "gpt")]).toBe("serif");
     // A quoted name is a font's name, not a generic family.
     expect(v[fontVar("model", "gpt-5")]).toBe('"serif"');
+  });
+
+  it("provides shared CSS font stack helpers and keeps FangSong non-generic", () => {
+    expect(isGeneric("serif")).toBe(true);
+    expect(isGeneric("UI-Rounded")).toBe(true);
+    expect(isGeneric("BlinkMacSystemFont")).toBe(true);
+    expect(isGeneric("FangSong")).toBe(false);
+    expect(isGeneric("fangsong")).toBe(false);
+    expect(isGeneric('"serif"')).toBe(false);
+
+    expect(splitStack(' "LXGW WenKai" , , Georgia , serif ')).toEqual(['"LXGW WenKai"', "Georgia", "serif"]);
+    expect(familyList(`"LXGW WenKai", 'Noto Serif', serif, `)).toEqual(["LXGW WenKai", "Noto Serif", "serif"]);
+
+    expect(quoteCss("LXGW WenKai")).toBe('"LXGW WenKai"');
+    expect(quoteCss('A "B" \\ C')).toBe('"A \\"B\\" \\\\ C"');
+    expect(cssFamily("serif")).toBe("serif");
+    expect(cssFamily("ui-serif")).toBe("ui-serif");
+    expect(cssFamily("FangSong")).toBe('"FangSong"');
+    expect(cssFamily('A "B"')).toBe('"A \\"B\\""');
   });
 
   it("gives a note's container its language, and its group's variables when there is one", () => {

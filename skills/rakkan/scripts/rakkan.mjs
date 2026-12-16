@@ -380,7 +380,7 @@ function parseLine(text, ctx) {
   const role = new Array(n).fill("text");
   const attr = new Array(n).fill(ctx.base);
   const mark = new Array(n).fill(void 0);
-  const result = { segments: [], spans: [], claims: [], diagnostics: [], endsInComment: false };
+  const result = { segments: [], spans: [], claims: [], diagnostics: [] };
   if (ctx.mode === "plain" || n === 0) {
     result.segments = n ? [{ from: 0, to: n, role: "text", attr: ctx.base }] : [];
     return result;
@@ -394,7 +394,6 @@ function parseLine(text, ctx) {
     literalRuns: ctx.literalRuns,
     rendered: ctx.rendered
   });
-  result.endsInComment = scan.endsInComment;
   for (const s of scan.skips) {
     if (s.type === "comment") for (let k = s.from; k < s.to; k++) role[k] = "meta";
   }
@@ -879,12 +878,6 @@ var Parser = class {
     this.memo = /* @__PURE__ */ new Map();
     this.commentMemo = /* @__PURE__ */ new Map();
     this.syntaxMemo = /* @__PURE__ */ new Map();
-  }
-  /** Drop cached line results (they are rebuilt on demand). */
-  clear() {
-    this.memo.clear();
-    this.commentMemo.clear();
-    this.syntaxMemo.clear();
   }
   parseLineCached(text, ctx) {
     const key = `${ctx.mode}|${ctx.pair}|${ctx.base.kind}|${ctx.base.key ?? ""}|${ctx.base.block ?? ""}|${ctx.ampLen}|${ctx.atLen}|${ctx.inComment ? 1 : 0}\0${text}`;
@@ -2154,7 +2147,23 @@ function atomGroups(content, chars) {
   }
   return groups;
 }
-function rewriteLineDetailed(line, ctx, edit, opts = {}) {
+function trySerialize(chars, baseOwner, ctx, units) {
+  const want = signature(chars);
+  for (const [escape, spacesInside] of [
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true]
+  ]) {
+    const { text: out, added } = serialize(chars, baseOwner, escape, void 0, spacesInside);
+    const check = ownersOf(out, ctx, false, units);
+    if (!check) continue;
+    const visible = check.filter((c) => !added.has(c.at));
+    if (signature(visible) === want) return out;
+  }
+  return null;
+}
+function rewriteLine(line, ctx, edit, opts = {}) {
   if (ctx.mode !== "prose" || ctx.pair === "quote") return null;
   const { split, units = false, person = false } = opts;
   const prefix = line.slice(0, ctx.prefix);
@@ -2201,24 +2210,8 @@ function rewriteLineDetailed(line, ctx, edit, opts = {}) {
   }
   joinWhitespace(chars, baseOwner);
   unify(chars);
-  const want = signature(chars);
-  for (const [escape, spacesInside] of [
-    [false, false],
-    [true, false],
-    [false, true],
-    [true, true]
-  ]) {
-    const { text: out, added } = serialize(chars, baseOwner, escape, void 0, spacesInside);
-    const check = ownersOf(out, ctx, false, units);
-    if (!check) continue;
-    const visible = check.filter((c) => !added.has(c.at));
-    if (signature(visible) === want) {
-      const map = /* @__PURE__ */ new Map();
-      chars.forEach((c, i) => map.set(c.at + ctx.prefix, visible[i].at + ctx.prefix));
-      return { text: prefix + out, map };
-    }
-  }
-  return null;
+  const out = trySerialize(chars, baseOwner, ctx, units);
+  return out === null ? null : prefix + out;
 }
 function rewriteCodeLine(line, ctx, edit) {
   if (ctx.mode !== "code" || ctx.atLen < 2) return null;
@@ -2231,9 +2224,7 @@ function rewriteCodeLine(line, ctx, edit) {
   const out = serialize(chars, "ai", false, "@".repeat(ctx.atLen)).text;
   const check = ownersOf(out, ctx, true);
   if (!check || signature(check) !== signature(chars)) return null;
-  const map = /* @__PURE__ */ new Map();
-  chars.forEach((c, i) => map.set(c.at, check[i].at));
-  return { text: out, map };
+  return out;
 }
 
 // src/core/authors.ts
@@ -2713,12 +2704,12 @@ function signRevision(original, revised, key, options) {
       const w = want.get(pos);
       quoted = w?.quote === true && !same(w, pos) && !claimed.has(pos) || w?.nokey === true;
     }
-    const done = quoted || mixed.has(n) ? null : ctx.mode === "prose" ? rewriteLineDetailed(line, ctx, edit(ctx.prefix), { split: split.get(n), units: true }) : ctx.mode === "code" && ctx.pair !== "quote" ? rewriteCodeLine(line, ctx, edit(0)) : null;
-    if (!done) {
+    const done = quoted || mixed.has(n) ? null : ctx.mode === "prose" ? rewriteLine(line, ctx, edit(ctx.prefix), { split: split.get(n), units: true }) : ctx.mode === "code" && ctx.pair !== "quote" ? rewriteCodeLine(line, ctx, edit(0)) : null;
+    if (done === null) {
       unmarked.push(n);
       continue;
     }
-    text += revised.slice(last, from) + done.text;
+    text += revised.slice(last, from) + done;
     last = to;
   }
   text += revised.slice(last);

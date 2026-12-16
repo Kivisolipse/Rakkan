@@ -31,12 +31,13 @@ import {
 import {
   breakQuotes,
   diffChanges,
+  indexAt,
   keepOwners,
   keptOf,
   mayHaveMarkers,
   parseLine,
   rewriteCodeLine,
-  rewriteLineDetailed,
+  rewriteLine,
   sliceResult,
   type Attr,
   type InlineSpan,
@@ -189,7 +190,7 @@ export function wrapRanges(
   // Rewrite only `[from, to)` of the line, as if it were a line of its own.
   const inner = (from: number, to: number, sub: LineContext): TextChange[] | null => {
     const text = lineText.slice(from, to);
-    const res = rewriteLineDetailed(
+    const res = rewriteLine(
       text,
       sub,
       (chars) => {
@@ -203,8 +204,8 @@ export function wrapRanges(
       },
       { person: true },
     );
-    if (!res) return null;
-    return diffChanges(text, res.text).map((e) => ({ from: e.from + from, to: e.to + from, insert: e.insert }));
+    if (res === null) return null;
+    return diffChanges(text, res).map((e) => ({ from: e.from + from, to: e.to + from, insert: e.insert }));
   };
 
   if (zone.kind === "quote") {
@@ -228,10 +229,10 @@ export function wrapRanges(
         }
       }
     });
-    return res ? diffChanges(lineText, res.text) : null;
+    return res !== null ? diffChanges(lineText, res) : null;
   }
 
-  const res = rewriteLineDetailed(
+  const res = rewriteLine(
     lineText,
     ctx,
     (chars) => {
@@ -245,8 +246,8 @@ export function wrapRanges(
     },
     { person: true },
   );
-  if (!res) return null;
-  return diffChanges(lineText, res.text);
+  if (res === null) return null;
+  return diffChanges(lineText, res);
 }
 
 // ── Pending IME text ────────────────────────────────────────────────────
@@ -673,15 +674,10 @@ function extrasFor(tr: Transaction, r: ParseResult, typing: boolean): TextChange
 
 /** Who wrote the visible character at `pos` of a parsed note; null where it is not plain text. */
 function ownerAt(r: ParseResult, pos: number): { owner: "ai" | "human"; key?: string } | null {
-  let lo = 0;
-  let hi = r.segments.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (r.segments[mid].from <= pos) lo = mid;
-    else hi = mid - 1;
-  }
-  const s = r.segments[lo];
-  if (!s || s.role !== "text" || pos < s.from || pos >= s.to) return null;
+  const idx = indexAt(r.segments, pos);
+  if (idx < 0) return null;
+  const s = r.segments[idx];
+  if (s.role !== "text") return null;
   return s.attr.kind === "ai" ? { owner: "ai", ...(s.attr.key ? { key: s.attr.key } : {}) } : { owner: "human" };
 }
 
@@ -786,7 +782,7 @@ function relocateExtras(tr: Transaction, r: ParseResult): TextChange[] {
 
     type Kept = { ch: string; owner: "ai" | "human"; key?: string };
     const found: { kept?: Kept[] } = {};
-    rewriteLineDetailed(text, oc, (chars) => {
+    rewriteLine(text, oc, (chars) => {
       found.kept = chars.map((c) => ({ ch: c.ch, owner: c.owner, key: c.key }));
     });
     const kept = found.kept;
@@ -796,7 +792,7 @@ function relocateExtras(tr: Transaction, r: ParseResult): TextChange[] {
     if (oc.prefix !== nc.prefix) continue;
     const bare = text.slice(0, nc.prefix) + kept.map((c) => c.ch).join("");
     let aligned = true;
-    const res = rewriteLineDetailed(bare, nc, (chars) => {
+    const res = rewriteLine(bare, nc, (chars) => {
       if (chars.length !== kept.length || chars.some((c, i) => c.ch !== kept[i].ch)) {
         aligned = false;
         return;
@@ -807,8 +803,8 @@ function relocateExtras(tr: Transaction, r: ParseResult): TextChange[] {
         else c.key = kept[i].key;
       });
     });
-    if (!res || !aligned) continue;
-    for (const e of diffChanges(text, res.text)) {
+    if (res === null || !aligned) continue;
+    for (const e of diffChanges(text, res)) {
       extras.push({ from: nr.lines[n].from + e.from, to: nr.lines[n].from + e.to, insert: e.insert });
     }
   }
@@ -820,7 +816,7 @@ function relocateExtras(tr: Transaction, r: ParseResult): TextChange[] {
     const nc = nr.lineContexts[index];
     if (!nc || nc.mode !== "prose" || nc.pair === "quote") continue;
     const text = sliceResult(nr, line.from, line.to);
-    const res = rewriteLineDetailed(text, nc, (chars) => {
+    const res = rewriteLine(text, nc, (chars) => {
       for (const c of chars) {
         const pos = line.from + nc.prefix + c.at;
         if (pos < put.from || pos >= put.to) continue;
@@ -831,8 +827,8 @@ function relocateExtras(tr: Transaction, r: ParseResult): TextChange[] {
         else delete c.key;
       }
     });
-    if (!res) continue;
-    for (const e of diffChanges(text, res.text)) extras.push({ from: line.from + e.from, to: line.from + e.to, insert: e.insert });
+    if (res === null) continue;
+    for (const e of diffChanges(text, res)) extras.push({ from: line.from + e.from, to: line.from + e.to, insert: e.insert });
   }
   return extras;
 }

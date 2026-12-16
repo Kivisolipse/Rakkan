@@ -468,7 +468,7 @@ export class RakkanSettingTab extends PluginSettingTab {
           row(t("默认署名"), t("「标记为 AI 生成」将整段转为 AI 块时使用的署名，例如 Claude (claude-opus-5-5)。"), (r) =>
             r.addText((t) =>
               t.setValue(s.defaultSignature).onChange(async (v) => {
-                s.defaultSignature = v.replace(/&&/g, "").trim() || "AI";
+                s.defaultSignature = v.replaceAll("&&", "").trim() || "AI";
                 await save();
               }),
             ),

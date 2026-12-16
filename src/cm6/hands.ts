@@ -237,7 +237,7 @@ export function notePreset(lang: string | null): PresetId {
 /** A BCP 47 tag in its usual case (`zh-Hant-TW`, `en-US`), or null when it is not one. */
 export function normalizeLang(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
-  const parts = raw.trim().replace(/_/g, "-").split("-");
+  const parts = raw.trim().replaceAll("_", "-").split("-");
   if (!/^[a-z]{2,8}$/i.test(parts[0] ?? "")) return null;
   if (parts.some((p) => !/^[a-z0-9]{1,8}$/i.test(p))) return null;
   return parts
@@ -339,7 +339,7 @@ const langFallback = (role: Role) => `var(--rk-user-lead-${role},) var(--rk-user
 const builtinFallback = (role: Role) => `var(--rk-font-${role}-default, var(--rk-hands-${role}-builtin))`;
 
 /** Whether a stack ends in a generic family; one that does not goes before the built-in fonts of the note's language. */
-const closed = (stack: string) => GENERIC.test(stack.split(",").pop()?.trim() ?? "");
+const closed = (stack: string) => isGeneric(splitStack(stack).pop() ?? "");
 
 /**
  * The variables one group sets: `--rk-user-…` for the default group, `--rk-lang-…`
@@ -459,27 +459,44 @@ export interface FaceSpec {
 // Not fangsong: Windows has a font named FangSong, which is what a stack usually means by it.
 const GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-\w+|math|emoji|-apple-system|BlinkMacSystemFont)$/i;
 
+/** A generic family: serif, sans-serif, system-ui and the like. */
+export const isGeneric = (name: string) => GENERIC.test(name);
+
+/** The non-empty comma-separated entries of a CSS font stack, trimmed as written. */
+export function splitStack(stack: string): string[] {
+  return stack
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** The families of a CSS font-family list, unquoted, generic ones included. */
+export function familyList(css: string): string[] {
+  return splitStack(css)
+    .map((s) => s.replace(/^(["'])(.*)\1$/, "$2").trim())
+    .filter(Boolean);
+}
+
+/** Quote a string for CSS (`"..."`), escaping backslashes and double quotes. */
+export const quoteCss = (s: string) => `"${s.replace(/["\\]/g, "\\$&")}"`;
+
+/** A family name as CSS writes it: generic keywords bare, everything else quoted. */
+export const cssFamily = (name: string) => (isGeneric(name) ? name : quoteCss(name));
+
 /**
  * A family's or a model's font, which goes before the AI stack: without its
  * generic families, which would take every character the fonts lack. One of
  * nothing but generic families stays as written.
  */
 function leadStack(stack: string): string {
-  const kept = stack.split(",").map((s) => s.trim()).filter((s) => s && !GENERIC.test(s));
+  const kept = splitStack(stack).filter((s) => !isGeneric(s));
   return kept.length ? kept.join(", ") : stack.trim();
 }
 
 /** The families of a stack, unquoted, without generic families and var(). */
 export function stackFamilies(stack: string): string[] {
-  const out: string[] = [];
-  for (const raw of stack.split(",")) {
-    const name = raw.trim().replace(/^(["'])(.*)\1$/, "$2").trim();
-    if (name && !GENERIC.test(name) && !name.startsWith("var(")) out.push(name);
-  }
-  return out;
+  return familyList(stack).filter((name) => !isGeneric(name) && !name.startsWith("var("));
 }
-
-const quote = (s: string) => `"${s.replace(/["\\]/g, "\\$&")}"`;
 
 /**
  * The names `local()` might know a font by. It matches a face's full name or
@@ -507,7 +524,7 @@ export function faceSpecs(h: HandsSettings, url: (path: string) => string | null
     if (!u) continue;
     // Per-script fonts take a family's upright face.
     if (!f.style || !vault.has(f.family.trim())) vault.set(f.family.trim(), u);
-    out.push({ family: f.family.trim(), source: `url(${quote(u)})`, ...(f.weight ? { weight: f.weight } : {}), ...(f.style ? { style: f.style } : {}) });
+    out.push({ family: f.family.trim(), source: `url(${quoteCss(u)})`, ...(f.weight ? { weight: f.weight } : {}), ...(f.style ? { style: f.style } : {}) });
   }
   for (const [tag, group] of Object.entries(h.groups)) {
     for (const role of ROLES) {
@@ -518,11 +535,11 @@ export function faceSpecs(h: HandsSettings, url: (path: string) => string | null
         const unicodeRange = SCRIPT_RANGES[id];
         const own = names.map((n) => vault.get(n)).filter((u): u is string => !!u);
         if (own.length) {
-          out.push({ family, source: own.map((u) => `url(${quote(u)})`).join(", "), unicodeRange });
+          out.push({ family, source: own.map((u) => `url(${quoteCss(u)})`).join(", "), unicodeRange });
           continue;
         }
-        out.push({ family, source: names.flatMap((n) => localNames(n)).map((n) => `local(${quote(n)})`).join(", "), unicodeRange, weight: "400" });
-        out.push({ family, source: names.flatMap((n) => localNames(n, true)).map((n) => `local(${quote(n)})`).join(", "), unicodeRange, weight: "700" });
+        out.push({ family, source: names.flatMap((n) => localNames(n)).map((n) => `local(${quoteCss(n)})`).join(", "), unicodeRange, weight: "400" });
+        out.push({ family, source: names.flatMap((n) => localNames(n, true)).map((n) => `local(${quoteCss(n)})`).join(", "), unicodeRange, weight: "700" });
       }
     }
   }
