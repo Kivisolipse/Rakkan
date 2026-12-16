@@ -36,4 +36,39 @@ describe("colours", () => {
     expect(styleVars(familyStyle("ernie"))).toEqual({ "--rk-c": "var(--rk-c-ernie)", "--rk-c2": "var(--rk-c2-ernie)" });
     expect(styleVars(undefined)).toEqual({});
   });
+
+  it("rejects invalid hex colours and unsafe family identifiers, falling back to defaults", () => {
+    const payload = '#000; } body { --rk-injected: 1; } </style><span data-rk-canary="color"></span><style>body { color: #000';
+    const unsafe = {
+      colors: {
+        claude: { light: payload, dark: "rgb(0,0,0)", light2: "red; }", dark2: "#abc" },
+        gpt: { light: "#123", dark: "#456789" },
+      },
+      extraPrefixes: [
+        { prefix: "ok", family: "my-family-2" },
+        { prefix: "bad", family: 'evil { color: red } </style><script>' },
+      ],
+      writingStrength: "0.5; } body { color: red }" as unknown as number,
+      sourceOpacity: Number.NaN,
+    };
+    const light = colorVars(unsafe, false);
+    const dark = colorVars(unsafe, true);
+    expect(light["--rk-c-claude"]).toBe(DEFAULT_COLORS.claude.light);
+    expect(light["--rk-c2-claude"]).toBe(DEFAULT_COLORS.claude.light2);
+    expect(dark["--rk-c-claude"]).toBe(DEFAULT_COLORS.claude.dark);
+    expect(dark["--rk-c2-claude"]).toBe("#abc");
+    expect(light["--rk-c-gpt"]).toBe("#123");
+    expect(dark["--rk-c-gpt"]).toBe("#456789");
+    expect(light["--rk-writing-strength"]).toBe("0.35");
+    expect(light["--rk-source-opacity"]).toBe("0.72");
+    expect(light["--rk-c-my-family-2"]).toBe(DEFAULT_COLORS.generic.light);
+    expect(familyStyle('evil } </style>')).toBe("");
+
+    const css = colorCss(unsafe);
+    expect(css).not.toContain("</style>");
+    expect(css).not.toContain("data-rk-canary");
+    expect(css).not.toContain("--rk-injected");
+    expect(css).not.toContain("evil");
+    expect(css).toContain(".rk-fam-my-family-2");
+  });
 });

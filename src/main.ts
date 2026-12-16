@@ -7,7 +7,7 @@ import { STYLES, type StyleSettings } from "./cm6/resolve";
 import { processSection, stopCodeObservers } from "./obsidian/reading";
 import { processWithoutLines } from "./obsidian/embeds";
 import { DEFAULT_SETTINGS, RakkanSettingTab, type RakkanSettings } from "./obsidian/settings";
-import { colorVars } from "./cm6/colors";
+import { colorVars, DEFAULT_COLORS, isSafeFamilyId, validColor, type ColorPair } from "./cm6/colors";
 import { loadHands } from "./cm6/hands";
 import { importFonts } from "./obsidian/fontimport";
 import { HandsView, textFontSet } from "./obsidian/hands";
@@ -634,6 +634,34 @@ export default class RakkanPlugin extends Plugin {
     if (s.forceStyle && !ok(s.forceStyle)) s.forceStyle = "";
     s.bookPath = normalizePath((typeof s.bookPath === "string" && s.bookPath.trim()) || DEFAULT_SETTINGS.bookPath);
     for (const m of [s.familyStyle, s.modelStyle]) for (const k of Object.keys(m)) if (!ok(m[k])) delete m[k];
+    s.extraPrefixes = Array.isArray(s.extraPrefixes)
+      ? s.extraPrefixes.filter((e) => !!e && typeof e.prefix === "string" && isSafeFamilyId(e.family))
+      : [];
+    const cleanColors: Record<string, ColorPair> = {};
+    if (s.colors && typeof s.colors === "object" && !Array.isArray(s.colors)) {
+      for (const [id, pair] of Object.entries(s.colors)) {
+        if (!isSafeFamilyId(id) || !pair || typeof pair !== "object") continue;
+        const d = DEFAULT_COLORS[id] ?? DEFAULT_COLORS.generic;
+        const light = validColor(pair.light);
+        const dark = validColor(pair.dark);
+        if (!light && !dark) continue;
+        const next: ColorPair = { light: light ?? d.light, dark: dark ?? d.dark };
+        const light2 = validColor(pair.light2);
+        const dark2 = validColor(pair.dark2);
+        if (light2) next.light2 = light2;
+        if (dark2) next.dark2 = dark2;
+        cleanColors[id] = next;
+      }
+    }
+    s.colors = cleanColors;
+    s.writingStrength =
+      typeof s.writingStrength === "number" && Number.isFinite(s.writingStrength)
+        ? Math.min(1, Math.max(0, s.writingStrength))
+        : DEFAULT_SETTINGS.writingStrength;
+    s.sourceOpacity =
+      typeof s.sourceOpacity === "number" && Number.isFinite(s.sourceOpacity)
+        ? Math.min(1, Math.max(0, s.sourceOpacity))
+        : DEFAULT_SETTINGS.sourceOpacity;
     // Hands is the default look: settings saved before it existed take it too, and the welcome window offers the colour look back.
     if (this.upgraded) setHandsLook(s);
   }
