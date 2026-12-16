@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dropMarkerRuns, excerpt, findPlain, looseQuery, looseRegex, looseRegexSource, parse, replaceKeepingOwners, stripMarkers } from "../src/core";
+import { dropMarkerRuns, excerpt, findLoose, findPlain, looseQuery, looseRegex, looseRegexSource, parse, replaceKeepingOwners, stripMarkers } from "../src/core";
 
 describe("stripMarkers", () => {
   it("removes inline markers and cites but keeps other syntax", () => {
@@ -61,6 +61,38 @@ describe("looseRegex", () => {
     looseRegex("ab").test("a" + "[@x]".repeat(25000) + "c");
     looseRegex("ab").test("a" + "[@".repeat(50000) + "c");
     expect(Date.now() - t0).toBeLessThan(500);
+  });
+
+  it("matches prose across citations even when query shares letters with the citation key", () => {
+    expect("the&&[@claude] cat".match(looseRegex("the cat"))?.[0]).toBe("the&&[@claude] cat");
+    expect("a **&&** b".match(looseRegex("a && b"))?.[0]).toBe("a **&&** b");
+    expect("```ts".match(looseRegex("```"))?.[0]).toBe("```");
+    expect("***".match(looseRegex("***"))?.[0]).toBe("***");
+  });
+
+  it("stays linear in findLoose on repeated gap characters and citation-key letters", () => {
+    const gapChars = ["&", "*", "=", "~", "`", "[", "]", "@"];
+    for (const ch of gapChars) {
+      const t0 = performance.now();
+      expect(findLoose(ch.repeat(100), ch.repeat(50) + "x")).toEqual([]);
+      expect(performance.now() - t0).toBeLessThan(50);
+    }
+    const tAll = performance.now();
+    expect(findLoose("@&*=~`[]".repeat(20), "@&*=~`[]".repeat(10) + "x")).toEqual([]);
+    expect(performance.now() - tAll).toBeLessThan(50);
+
+    const tCite1 = performance.now();
+    expect(findLoose("[@a]".repeat(60), "a".repeat(30) + "x")).toEqual([]);
+    expect(performance.now() - tCite1).toBeLessThan(50);
+
+    const tCite2 = performance.now();
+    expect(findLoose("a[@a]".repeat(60), "a".repeat(30) + "x")).toEqual([]);
+    expect(performance.now() - tCite2).toBeLessThan(50);
+
+    const tCite3 = performance.now();
+    const distinctText = "a" + Array.from("bcdefghijklmnopqrst").map((c) => `[@${c}][@${c}]`).join("");
+    expect(findLoose(distinctText, "abcdefghijklmnopqrstx")).toEqual([]);
+    expect(performance.now() - tCite3).toBeLessThan(50);
   });
 });
 
@@ -125,6 +157,26 @@ describe("looseQuery", () => {
     expect(compiled('"分页"').test("介绍分页机制")).toBe(true);
     // The character before comes with the match, as in Obsidian's own phrase regex.
     expect(compiled('"cat"').exec("a cat")?.[0]).toBe(" cat");
+  });
+
+  it("stays linear on repeated gap characters and citation-key letters", () => {
+    for (const ch of ["&", "*", "=", "~", "`", "@"]) {
+      const re = compiled(ch.repeat(50) + "x");
+      const t0 = performance.now();
+      expect(re.test(ch.repeat(100))).toBe(false);
+      expect(performance.now() - t0).toBeLessThan(50);
+    }
+    for (const ch of ["[", "]"]) {
+      const re = compiled(`"${ch.repeat(50)}x"`);
+      const t0 = performance.now();
+      expect(re.test(ch.repeat(100))).toBe(false);
+      expect(performance.now() - t0).toBeLessThan(50);
+    }
+    const citeRe = compiled("a".repeat(30) + "x");
+    const t0 = performance.now();
+    expect(citeRe.test("[@a]".repeat(60))).toBe(false);
+    expect(citeRe.test("a[@a]".repeat(60))).toBe(false);
+    expect(performance.now() - t0).toBeLessThan(50);
   });
 });
 
