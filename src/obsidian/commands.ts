@@ -161,6 +161,6 @@ export function fixBlankLines(view: EditorView): number {
 }
 
 export function pasteAsAI(view: EditorView, text: string) {
-  const plain = text.replaceAll("\r\n", "\n");
+  const plain = text.replace(/\r\n/g, "\n");
   pasteWithOwners(view, { plain, owners: "A".repeat(plain.length) });
 }

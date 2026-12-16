@@ -74,17 +74,11 @@ export function clarifyAtCursor(app: App, view: EditorView, deps: ClarifyDeps) {
     new Notice(refusalText(refusal));
     return;
   }
-  const byHow = new Map(choices.map((c) => [c.how, c.change]));
   new ClarifyModal(app, choices.map((c) => c.how), deps.nameOf(q.key) ?? q.key, (how) => {
-    // The note may have changed while the menu was open: reuse the precomputed change if not, else read it again.
+    // The note may have changed while the menu was open: read it again.
     const now = view.state.field(parseField);
-    let change = null;
-    if (now === r) {
-      change = byHow.get(how) ?? null;
-    } else {
-      const same = quoteAt(now, view.state.selection.main.head);
-      change = same && same.from === q.from && same.to === q.to ? clarifyQuote(now, same, how, { blockOpener: deps.blockOpener() }) : null;
-    }
+    const same = quoteAt(now, view.state.selection.main.head);
+    const change = same && same.from === q.from && same.to === q.to ? clarifyQuote(now, same, how, { blockOpener: deps.blockOpener() }) : null;
     if (!change) {
       new Notice(t("引文在菜单打开期间已改动，请重新澄清"));
       return;

@@ -8,11 +8,10 @@
 //   && Claude (claude-opus-5-5)   →  ::: {.rk-ai author="Claude" model="claude-opus-5-5" family="claude"}
 //   &&                            →  :::
 
-import { applyEdits, type TextEdit } from "./edits";
 import { signatureFamily, signatureLabel } from "./signature";
 import { stripMarkers, type Stripped } from "./strip";
-import type { Attr, Block, Claim, InlineSpan, ParseResult } from "./types";
-import { indexAt, parse } from "./parse";
+import type { Attr, Block, InlineSpan, ParseResult } from "./types";
+import { parse } from "./parse";
 
 export interface PlainOptions {
   /** Display name for a `[@key]` author, when known. */
@@ -35,32 +34,30 @@ export function exportPlain(text: string, opts: PlainOptions = {}): string {
  */
 export function plainWithMap(text: string, opts: PlainOptions = {}): Stripped {
   const r = parse(text);
-  const claimCiteFroms = new Set<number>(r.claims.map((c) => c.cite.from));
-  const edits: TextEdit[] = [];
-  let line = 0;
+  const edits: Array<{ from: number; to: number; insert: string }> = [];
   for (const seg of r.segments) {
     if (seg.role !== "mark" || seg.mark !== "cite") continue;
+    let line = 0;
     while (line + 1 < r.lines.length && r.lines[line + 1].from <= seg.from) line++;
     const m = CITE_LINE.exec(text.slice(r.lines[line].from, r.lines[line].to));
     // A model's cited blockquote (a claim, SPEC §4.4) keeps its source the same way.
-    if (!m || (r.lineContexts[line].pair !== "quote" && !claimCiteFroms.has(seg.from))) continue;
+    if (!m || (r.lineContexts[line].pair !== "quote" && !r.claims.some((c) => c.cite.from === seg.from))) continue;
     edits.push({ from: seg.from, to: seg.to, insert: `— ${opts.nameOf?.(m[1]) ?? m[1]}` });
   }
   if (!edits.length) return stripMarkers(r);
   edits.sort((a, b) => a.from - b.from);
-  const chunks: string[] = [];
+  let source = "";
   const origin: number[] = [];
   let at = 0;
   for (const e of edits) {
-    if (e.from > at) chunks.push(text.slice(at, e.from));
-    if (e.insert.length > 0) chunks.push(e.insert);
+    source += text.slice(at, e.from) + e.insert;
     for (let k = at; k < e.from; k++) origin.push(k);
     for (let k = 0; k < e.insert.length; k++) origin.push(-1);
     at = e.to;
   }
-  if (at < text.length) chunks.push(text.slice(at));
+  source += text.slice(at);
   for (let k = at; k < text.length; k++) origin.push(k);
-  const s = stripMarkers(parse(chunks.join("")));
+  const s = stripMarkers(parse(source));
   return { text: s.text, map: s.map.map((k) => origin[k]) };
 }
 
@@ -69,8 +66,13 @@ export interface PandocOptions {
   authorOf?(key: string): { name?: string; family?: string } | undefined;
 }
 
-const attr = (name: string, value: string | undefined) =>
-  value ? ` ${name}="${value.replace(/[\\"\r\n]/g, (c) => (c === "\\" ? "\\\\" : "'"))}"` : "";
+const attr = (name: string, value: string | undefined) => (value ? ` ${name}="${value.replace(/["\r\n]/g, "'")}"` : "");
+
+interface Edit {
+  from: number;
+  to: number;
+  insert: string;
+}
 
 /** How one output format writes the pieces of a note. */
 interface Format {
@@ -90,27 +92,26 @@ interface Format {
 /** Walk the note and let `fmt` write its spans, quotes and blocks. */
 function convert(text: string, fmt: Format): string {
   const r = parse(text);
-  const edits: TextEdit[] = [];
+  const edits: Edit[] = [];
 
-  const inCode = (offset: number) => r.lineContexts[indexAt(r.lines, offset, true)]?.codeFence !== undefined;
+  const lineOf = (offset: number): number => {
+    let lo = 0;
+    let hi = r.lines.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (r.lines[mid].from <= offset) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  };
+  const inCode = (offset: number) => r.lineContexts[lineOf(offset)]?.codeFence !== undefined;
 
   const spanFor = new Map<number, InlineSpan>();
   const closeFor = new Map<number, InlineSpan>();
-  const quoteByCiteEnd = new Map<number, InlineSpan>();
   for (const s of r.spans) {
-    if (s.type === "quote" && !quoteByCiteEnd.has(s.to)) quoteByCiteEnd.set(s.to, s);
     if (inCode(s.from)) continue;
     spanFor.set(s.from, s);
     closeFor.set(s.contentTo, s);
-  }
-  const claimByCiteFrom = new Map<number, Claim>();
-  for (const c of r.claims) {
-    if (!claimByCiteFrom.has(c.cite.from)) claimByCiteFrom.set(c.cite.from, c);
-  }
-  const blockByOpenFrom = new Map<number, Block>();
-  for (const b of r.blocks) {
-    const openFrom = r.lines[b.openLine].from;
-    if (!blockByOpenFrom.has(openFrom)) blockByOpenFrom.set(openFrom, b);
   }
 
   for (const seg of r.segments) {
@@ -128,9 +129,8 @@ function convert(text: string, fmt: Format): string {
       }
       case "cite": {
         // `&&x&&[@key]` carries the key in the span now; a quote keeps its citation unless the format rewrites it.
-        const q = quoteByCiteEnd.get(seg.to);
-        const quote = q && seg.from > q.contentTo ? q : undefined;
-        const claim = quote ? undefined : claimByCiteFrom.get(seg.from);
+        const quote = r.spans.find((s) => s.type === "quote" && seg.from > s.contentTo && seg.to <= s.to);
+        const claim = quote ? undefined : r.claims.find((c) => c.cite.from === seg.from);
         if (claim) {
           const made = fmt.claimCite(claim.key);
           if (made !== null) edits.push({ from: seg.from, to: seg.to, insert: made });
@@ -149,7 +149,7 @@ function convert(text: string, fmt: Format): string {
         break;
       }
       case "block-open": {
-        const b = blockByOpenFrom.get(seg.from);
+        const b = r.blocks.find((x) => r.lines[x.openLine].from === seg.from);
         edits.push({ from: seg.from, to: seg.to, insert: fmt.blockOpen(b, r) });
         break;
       }
@@ -175,7 +175,12 @@ function convert(text: string, fmt: Format): string {
     edits.push({ from: at, to: at, insert: fmt.blockEnd });
   }
 
-  return applyEdits(text, edits);
+  // Apply back to front; at the same offset a replacement goes first, so an insert lands before it.
+  const isInsert = (e: Edit) => (e.to === e.from ? 1 : 0);
+  edits.sort((a, b) => b.from - a.from || isInsert(a) - isInsert(b));
+  let out = text;
+  for (const e of edits) out = out.slice(0, e.from) + e.insert + out.slice(e.to);
+  return out;
 }
 
 /** The note with its markers turned into Pandoc bracketed spans and fenced divs. */
@@ -211,7 +216,7 @@ export interface PublishOptions {
   describe(attr: Attr, r: ParseResult): { cls: string; label: string } | null;
 }
 
-const html = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
+const html = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
 
 /**
  * The note with its markers turned into HTML spans and divs, for a site that

@@ -4,11 +4,9 @@ import { describe, expect, it } from "vitest";
 import {
   aiFontRef,
   allGroupKeys,
-  cssFamily,
   DEFAULT_HANDS,
   emptyGroup,
   faceSpecs,
-  familyList,
   appNoteLang,
   notePreset,
   fontVar,
@@ -18,7 +16,6 @@ import {
   handsBodyVars,
   handsCss,
   handsLangVars,
-  isGeneric,
   loadHands,
   localNames,
   matchGroup,
@@ -27,9 +24,7 @@ import {
   PRESET_STACKS,
   presetFor,
   presetGroup,
-  quoteCss,
   scriptFamily,
-  splitStack,
   stackFamilies,
   ungateHands,
   type HandsGroup,
@@ -121,27 +116,6 @@ describe("hands variables", () => {
     expect(v[fontVar("fam", "gpt")]).toBe("serif");
     // A quoted name is a font's name, not a generic family.
     expect(v[fontVar("model", "gpt-5")]).toBe('"serif"');
-  });
-
-  it("provides shared CSS font stack helpers and keeps FangSong non-generic", () => {
-    expect(isGeneric("serif")).toBe(true);
-    expect(isGeneric("ui-sans-serif")).toBe(true);
-    expect(isGeneric("UI-Rounded")).toBe(true);
-    expect(isGeneric("BlinkMacSystemFont")).toBe(true);
-    expect(isGeneric("FangSong")).toBe(false);
-    expect(isGeneric("fangsong")).toBe(false);
-    expect(isGeneric('"serif"')).toBe(false);
-
-    expect(splitStack(' "LXGW WenKai" , , Georgia , serif ')).toEqual(['"LXGW WenKai"', "Georgia", "serif"]);
-    expect(familyList(`"LXGW WenKai", 'Noto Serif', serif, `)).toEqual(["LXGW WenKai", "Noto Serif", "serif"]);
-
-    expect(quoteCss("LXGW WenKai")).toBe('"LXGW WenKai"');
-    expect(quoteCss('A "B" \\ C')).toBe('"A \\"B\\" \\\\ C"');
-    expect(cssFamily("serif")).toBe("serif");
-    expect(cssFamily("ui-serif")).toBe("ui-serif");
-    expect(cssFamily("ui-sans-serif")).toBe("ui-sans-serif");
-    expect(cssFamily("FangSong")).toBe('"FangSong"');
-    expect(cssFamily('A "B"')).toBe('"A \\"B\\""');
   });
 
   it("gives a note's container its language, and its group's variables when there is one", () => {
@@ -462,98 +436,6 @@ describe("hands stylesheet", () => {
 
   it("reads key = font lines", () => {
     expect(parseFontLines("claude = Georgia, serif\n\n bad\n=x\ngpt=Inter")).toEqual({ claude: "Georgia, serif", gpt: "Inter" });
-  });
-
-  it("rejects CSS injection and style-tag breakouts across all Hands fields while preserving valid typography", () => {
-    const valid = loadHands({
-      enabled: true,
-      groups: {
-        default: {
-          human: {
-            stack: PRESET_STACKS["zh-Hans"].human,
-            weight: "500",
-            sizeAdjust: "0.52",
-            letterSpacing: "0.02em",
-            features: '"palt", "kern" 1',
-            variations: '"wght" 450, "opsz" 14',
-          },
-          ai: { stack: PRESET_STACKS.ja.ai },
-          quote: { stack: PRESET_STACKS.ko.quote },
-        },
-      },
-      familyFont: { claude: '"LXGW WenKai", Georgia, serif' },
-      modelFont: { "gpt-5": "Inter, sans-serif", "@alice": '"霞鹜文楷"' },
-    });
-    const validCss = handsCss(valid, { langGroups: true });
-    expect(validCss).toContain("霞鹜文楷");
-    expect(validCss).toContain("--rk-user-weight-human: 500;");
-    expect(validCss).toContain("--rk-user-size-adjust-human: 0.52;");
-    expect(validCss).toContain("--rk-user-tracking-human: 0.02em;");
-    expect(validCss).toContain('--rk-user-features-human: "palt", "kern" 1;');
-    expect(validCss).toContain('--rk-user-variations-human: "wght" 450, "opsz" 14;');
-
-    const loadedBad = loadHands({
-      enabled: true,
-      groups: {
-        default: {
-          human: {
-            stack: 'serif; } </style><span data-rk-canary="hands"></span><style>',
-            weight: "400; color: red",
-            sizeAdjust: "0.5\nbody { color: red }",
-            letterSpacing: "0.1em /* comment */",
-            features: 'url("https://evil.example/x")',
-            variations: '@import "https://evil.example/x.css"',
-          },
-          ai: { stack: '"unclosed' },
-          quote: { stack: "Georgia\r\n}" },
-        },
-        'ja"] { body: red } </style>': { human: { stack: "Klee One" }, ai: { stack: "" }, quote: { stack: "" } },
-      },
-      familyFont: {
-        claude: "Georgia; } body { color: red }",
-        'evil } </style>': "Inter",
-      },
-      modelFont: {
-        "gpt-5": "Inter } </style><script>alert(1)</script>",
-      },
-      vaultFonts: [
-        { family: "Bad</style>Font", path: "bad.ttf" },
-        { family: "Good Font", path: "good.ttf", weight: "400; }" },
-      ],
-    });
-    expect(loadedBad.groups.default.human).toEqual({ stack: "" });
-    expect(loadedBad.groups.default.ai).toEqual({ stack: "" });
-    expect(loadedBad.groups.default.quote).toEqual({ stack: "" });
-    expect(loadedBad.familyFont).toEqual({});
-    expect(loadedBad.modelFont).toEqual({});
-    expect(loadedBad.vaultFonts).toEqual([{ family: "Good Font", path: "good.ttf" }]);
-
-    // Even when handsCss is called directly without loadHands, unsafe inputs are rejected.
-    const directUnsafe: HandsSettings = {
-      enabled: true,
-      bodyText: false,
-      tint: 20,
-      langKey: "lang",
-      groups: {
-        default: {
-          human: { stack: 'serif; } </style><span data-rk-canary="hands"></span><style>', weight: "400 }" },
-          ai: { stack: "url(https://evil.example)" },
-          quote: { stack: '@import "evil.css"' },
-        },
-        'en"] { --rk-injected: 1; } </style>': { human: { stack: "Georgia" }, ai: { stack: "" }, quote: { stack: "" } },
-      },
-      familyFont: { 'bad } body { color: red }': "Inter", claude: "Georgia; }" },
-      modelFont: { "gpt-5": "Inter; }" },
-      vaultFonts: [],
-    };
-    const css = handsCss(directUnsafe, { langGroups: true });
-    expect(css).not.toContain("</style>");
-    expect(css).not.toContain("data-rk-canary");
-    expect(css).not.toContain("--rk-injected");
-    expect(css).not.toContain("evil.example");
-    expect(css).not.toContain("@import");
-    expect(css).not.toContain("bad }");
-    expect(aiFontRef(directUnsafe, "gpt-5", undefined, 'bad } body { color: red }')).toBeUndefined();
   });
 });
 

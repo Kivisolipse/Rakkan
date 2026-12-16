@@ -4,7 +4,6 @@
 // A note edited after its markers were removed no longer matches its hash and
 // cannot be restored: there is no telling where its markers would go.
 
-import { applyEdits } from "./edits";
 import { plainWithMap, type PlainOptions } from "./export";
 import { sha256Hex } from "./ia";
 
@@ -44,7 +43,7 @@ export interface ArchivedNote {
 const ABOUT =
   "Rakkan authorship archive: the markers removed from these notes. With the Rakkan plugin installed, run “从署名存档恢复标记” (Restore markers from the authorship archive). A note changed since then cannot be restored.";
 
-const lf = (s: string) => s.replaceAll("\r\n", "\n");
+const lf = (s: string) => s.replace(/\r\n/g, "\n");
 
 /** The hash an archive entry keeps for this text. */
 export function plainHash(text: string): string {
@@ -52,11 +51,12 @@ export function plainHash(text: string): string {
 }
 
 export function applyArchiveEdits(plain: string, edits: ArchiveEdit[]): string {
-  if (!edits.length) return plain;
-  return applyEdits(
-    plain,
-    edits.map(([at, length, text]) => ({ from: at, to: at + length, insert: text })),
-  );
+  let out = plain;
+  for (let i = edits.length - 1; i >= 0; i--) {
+    const [at, length, text] = edits[i];
+    out = out.slice(0, at) + text + out.slice(at + length);
+  }
+  return out;
 }
 
 /**

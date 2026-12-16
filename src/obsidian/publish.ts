@@ -4,7 +4,7 @@
 
 import { normalizePath, Notice, TFile, type App } from "obsidian";
 import { hueHex, type Attr, type Author, type ParseResult } from "../core";
-import { colorCss, validColor } from "../cm6/colors";
+import { colorCss } from "../cm6/colors";
 import { resolve, slug, type StyleSettings } from "../cm6/resolve";
 import { handsCss, ungateHands } from "../cm6/hands";
 import type { RakkanSettings } from "./settings";
@@ -28,10 +28,8 @@ export function publishDescribe(styles: StyleSettings) {
 export function publishCss(settings: RakkanSettings, authors: Record<string, Author>, pluginCss: string): string {
   const own: string[] = [];
   for (const a of Object.values(authors)) {
-    const c1 = validColor(a.color);
-    const c = c1 ?? (a.kind === "human" ? hueHex(a.key) : undefined);
-    const c2 = (c1 && validColor(a.color2)) || c;
-    if (c) own.push(`.rk-own-${slug(a.key)} { --rk-c: ${c}; --rk-c2: ${c2}; }`);
+    const c = a.color ?? (a.kind === "human" ? hueHex(a.key) : undefined);
+    if (c) own.push(`.rk-own-${slug(a.key)} { --rk-c: ${c}; --rk-c2: ${(a.color && a.color2) || c}; }`);
   }
   // A site runs no plugin to switch Hands on: its rules are written to apply as they stand.
   const hands = settings.hands?.enabled ? settings.hands : null;

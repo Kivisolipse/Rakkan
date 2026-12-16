@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keepOwners, minimalChange, parse, setOwner, type Owner } from "../src/core";
+import { minimalChange, parse, setOwner, type Owner } from "../src/core";
 
 /** Rewrite line `n` of `doc` so that the first occurrence of `target` belongs to `owner`. */
 function mark(doc: string, n: number, target: string, owner: Owner): string | null {
@@ -69,24 +69,5 @@ describe("minimalChange", () => {
   it("finds the smallest replacement", () => {
     expect(minimalChange("abc", "aXbc")).toEqual({ from: 1, to: 1, insert: "X" });
     expect(minimalChange("abc", "abc")).toBeNull();
-  });
-});
-
-describe("keepOwners", () => {
-  it("preserves [@key] on multiline blockquote claims when editing the citation line", () => {
-    const before = "&& Claude\n\n> First quoted line\n> Second quoted line\n> [@key]\n\n&&";
-    const citeEnd = before.indexOf("[@key]") + "[@key]".length;
-    const change = { from: citeEnd, to: citeEnd, insert: " note" };
-    const afterText = before.slice(0, change.from) + change.insert + before.slice(change.to);
-    const prev = parse(before);
-    const after = parse(afterText);
-    const res = keepOwners(prev, after, change, () => ({ owner: "human" }));
-
-    let out = afterText;
-    for (const c of [...res.changes].sort((a, b) => b.from - a.from)) {
-      out = out.slice(0, c.from) + c.insert + out.slice(c.to);
-    }
-    expect(res.failed).toEqual([]);
-    expect(out).toContain("> [@key] @@note@@");
   });
 });

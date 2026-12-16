@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parse, signRevision, stripMarkers } from "../src/core";
+import { signRevision } from "../src/core";
 
 const MODEL = "claude-opus-5-5";
 const sign = (original: string, revised: string) => signRevision(original, revised, MODEL);
@@ -101,20 +101,5 @@ describe("signRevision", () => {
     expect(r.changed).toBe(2);
     expect(r.text.startsWith(`第&&零&&[@${MODEL}]行`)).toBe(true);
     expect(r.text.includes(`第&&三九九&&[@${MODEL}]行`)).toBe(true);
-  });
-
-  it("matches the 3-argument result when pre-parsed and stripped inputs are provided", () => {
-    const original = "Mine, &&theirs&&[@gpt-5] and more.\n\n&& GPT (gpt-5)\n\nAI text with @@my words@@ here.\n\n&&\n";
-    const revised = "Mine, theirs and much more.\n\n&& GPT (gpt-5)\n\nAI text with my words there.\n\n&&\n";
-    const expected = signRevision(original, revised, MODEL);
-    const before = parse(original);
-    const after = parse(revised);
-    const actual = signRevision(original, revised, MODEL, {
-      before,
-      after,
-      beforeStripped: stripMarkers(before),
-      afterStripped: stripMarkers(after),
-    });
-    expect(actual).toEqual(expected);
   });
 });
