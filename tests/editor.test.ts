@@ -11,6 +11,7 @@ import {
   rakkanEditor,
   rangePayload,
   refreshEffect,
+  visibleSpanAt,
   type ClipPayload,
 } from "../src/cm6/editor";
 import type { StyleSettings } from "../src/cm6/resolve";
@@ -370,5 +371,42 @@ describe("collapseField caching and updates", () => {
     expect(hiddenOnSet).not.toBe(hiddenOffSet);
     expect(rangeList(hiddenOnSet)).toHaveLength(4);
     expect(collapsedAt(state, openerPos + 7)).toBe(true);
+  });
+});
+
+describe("viewport-scoped span lookup", () => {
+  it("matches full-document spanAt for all marks in visible ranges without indexing off-screen spans", () => {
+    const para = "人写的字，&&AI 写的字&&[@gpt]，「引文 @@我@@」[@a]。\n\n&& Claude\n\n块里 @@人@@\n\n&&\n\n";
+    const doc = para.repeat(300);
+    const state = EditorState.create({ doc, extensions: [parseField] });
+    const r = state.field(parseField);
+
+    // Pick a narrow visible range in the middle of the document (starting mid-line inside a span)
+    const midFrom = Math.floor(doc.length / 2) + 7;
+    const midTo = midFrom + 300;
+    const scoped = visibleSpanAt(state, r, [{ from: midFrom, to: midTo }]);
+
+    // Build reference full-document spanAt
+    const full = new Map<number, (typeof r.spans)[number]>();
+    for (const s of r.spans) {
+      full.set(s.from, s);
+      full.set(s.contentTo, s);
+      if (s.to > s.contentTo) {
+        for (let k = s.contentTo + 1; k < s.to; k++) if (r.text[k] === "[") full.set(k, s);
+      }
+    }
+
+    // Every mark segment in the visible range resolves to the exact same span
+    for (const seg of r.segments) {
+      if (seg.to <= midFrom || seg.from >= midTo) continue;
+      if (seg.role === "mark" && (seg.mark === "open" || seg.mark === "close" || seg.mark === "cite")) {
+        expect(scoped.get(seg.from)).toBe(full.get(seg.from));
+      }
+    }
+
+    // Only spans overlapping the visible range are indexed
+    expect(scoped.size).toBeGreaterThan(0);
+    expect(scoped.size).toBeLessThan(100);
+    expect(full.size).toBeGreaterThan(1000);
   });
 });

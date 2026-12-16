@@ -45,8 +45,6 @@ export { parseField };
 // ── Lookups cached per parse result ────────────────────────────────────
 
 interface Index {
-  /** Marker start offset → span it belongs to. */
-  spanAt: Map<number, InlineSpan>;
   resolved: Map<Attr, Resolved | null>;
   styles: StyleSettings | null;
 }
@@ -55,19 +53,44 @@ const indexes = new WeakMap<ParseResult, Index>();
 function indexOf(r: ParseResult, styles: StyleSettings): Index {
   let ix = indexes.get(r);
   if (!ix || ix.styles !== styles) {
-    const spanAt = new Map<number, InlineSpan>();
-    for (const s of r.spans) {
+    ix = { resolved: new Map(), styles };
+    indexes.set(r, ix);
+  }
+  return ix;
+}
+
+/** First span whose `from` is `>= pos`. */
+function firstSpan(spans: ReadonlyArray<InlineSpan>, pos: number): number {
+  let lo = 0;
+  let hi = spans.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (spans[mid].from < pos) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** Marker start offset → span for spans overlapping the visible ranges. */
+export function visibleSpanAt(state: EditorState, r: ParseResult, ranges: readonly { from: number; to: number }[]): Map<number, InlineSpan> {
+  const spanAt = new Map<number, InlineSpan>();
+  for (const vr of ranges) {
+    // Inline spans never cross lines, so starting at vr.from's line start catches any enclosing span.
+    const lineStart = state.doc.lineAt(vr.from).from;
+    for (let i = firstSpan(r.spans, lineStart); i < r.spans.length; i++) {
+      const s = r.spans[i];
+      if (s.from >= vr.to) break;
+      if (s.to <= vr.from) continue;
       spanAt.set(s.from, s);
       spanAt.set(s.contentTo, s);
       if (s.to > s.contentTo) {
         // Cite after the closing marker / quote, possibly after one space.
-        for (let k = s.contentTo + 1; k < s.to; k++) if (r.text[k] === "[") spanAt.set(k, s);
+        const tail = state.sliceDoc(s.contentTo + 1, s.to);
+        for (let k = 0; k < tail.length; k++) if (tail[k] === "[") spanAt.set(s.contentTo + 1 + k, s);
       }
     }
-    ix = { spanAt, resolved: new Map(), styles };
-    indexes.set(r, ix);
   }
-  return ix;
+  return spanAt;
 }
 
 function resolvedFor(ix: Index, r: ParseResult, attr: Attr, styles: StyleSettings) {
@@ -138,6 +161,7 @@ function build(view: EditorView, cfg: RakkanEditorConfig): DecorationSet {
   const r = state.field(parseField);
   const styles = cfg.styles();
   const ix = indexOf(r, styles);
+  const spanAt = visibleSpanAt(state, r, view.visibleRanges);
   const hide = cfg.hideMarkers(state);
   const out: Range<Decoration>[] = [];
 
@@ -158,7 +182,7 @@ function build(view: EditorView, cfg: RakkanEditorConfig): DecorationSet {
         case "open":
         case "close":
         case "cite": {
-          const span = ix.spanAt.get(s.from);
+          const span = spanAt.get(s.from);
           const show = !hide || !span || touches(state, span.from, span.to);
           out.push((show ? markDeco("rk-mark") : hidden).range(s.from, s.to));
           break;

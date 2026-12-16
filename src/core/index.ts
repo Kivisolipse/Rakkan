@@ -1,5 +1,6 @@
 export * from "./types";
-export { parse, Parser } from "./parse";
+export { parse, Parser, sliceResult, _perfCounters } from "./parse";
+export type { DocLike, ChangedRange } from "./parse";
 export { parseSignature, familyOf, signatureFamily, signatureLabel, BUILTIN_FAMILIES } from "./signature";
 export type { Family, ExtraPrefix } from "./signature";
 export { stripMarkers, codeBlockText, fenceLines, mayHaveMarkers } from "./strip";
