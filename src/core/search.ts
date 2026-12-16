@@ -2,15 +2,32 @@ import { rewriteLineDetailed, writeLine, type Char, type Owner } from "./rewrite
 import type { Stripped } from "./strip";
 import type { LineContext } from "./types";
 
-/**
- * What may sit between two letters in the source: marker and formatting
- * characters, and citations. A citation's key starts with a letter none of
- * the single characters match, so each run of gap splits only one way and the
- * match stays linear.
- */
-const GAP = "(?:[@&*=~`[\\]]|\\[@[^\\s@&*=~`[\\]][^\\s[\\]]*\\])*";
+/** Single marker and formatting characters that may sit between query characters. */
+const GAP_CHARS = ["@", "&", "*", "=", "~", "`", "[", "]"] as const;
+
+/** Body of a citation after its leading `[`. */
+const CITE_BODY = "@[^\\s@&*=~`[\\]][^\\s[\\]]*\\]";
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+const escapeClass = (ch: string) => (ch === "[" || ch === "]" ? `\\${ch}` : ch);
+
+/**
+ * What may sit between two query characters in the source: marker and
+ * formatting characters not present in the query, and citations. Subtracting
+ * query characters prevents consecutive gaps from overlapping with literal
+ * query tokens, and guarding `[` with a negative lookahead keeps the three
+ * alternatives mutually exclusive so citations are matched atomically and
+ * backtracking stays linear.
+ */
+function gapFor(text: string): string {
+  const present = new Set(Array.from(text));
+  const canCite = !present.has("[") && !present.has("@") && !present.has("]");
+  const single = GAP_CHARS.filter((ch) => !present.has(ch) && (!canCite || ch !== "["))
+    .map(escapeClass)
+    .join("");
+  if (canCite) return `(?:[${single}]|\\[(?!${CITE_BODY})|\\[${CITE_BODY})*`;
+  return single ? `[${single}]*` : "";
+}
 
 /**
  * A regex source that matches `text` with a gap allowed between any two of its
@@ -23,7 +40,8 @@ export function looseRegexSource(text: string): string {
     if (!/\s/.test(ch)) parts.push(escapeRe(ch));
     else if (parts[parts.length - 1] !== "\\s+") parts.push("\\s+");
   }
-  return parts.join(GAP);
+  if (parts.length <= 1) return parts[0] ?? "";
+  return parts.join(gapFor(text));
 }
 
 export function looseRegex(text: string, flags = "gi"): RegExp {
