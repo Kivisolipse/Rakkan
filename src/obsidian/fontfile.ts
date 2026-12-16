@@ -10,31 +10,80 @@ export function isFont(data: ArrayBuffer): boolean {
   return view.getUint32(0) === 0x00010000 || ["OTTO", "true", "ttcf", "wOFF", "wOF2"].includes(tag(view, 0));
 }
 
-async function inflate(bytes: Uint8Array<ArrayBuffer>): Promise<ArrayBuffer> {
+/** Maximum byte size for font metadata tables (`name`, `OS/2`, `fvar`). */
+const MAX_TABLE_BYTES = 1024 * 1024;
+
+async function inflate(bytes: Uint8Array<ArrayBuffer>, expectedLength: number): Promise<ArrayBuffer | null> {
+  if (expectedLength < 0 || expectedLength > MAX_TABLE_BYTES) return null;
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
-  return new Response(stream).arrayBuffer();
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (total + value.byteLength > expectedLength) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } catch {
+    await reader.cancel().catch(() => {});
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+  if (total !== expectedLength) return null;
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out.buffer;
 }
 
 /** One table of a font file, or null when it has none or is WOFF2, whose tables come compressed together. */
 async function table(data: ArrayBuffer, name: string): Promise<DataView | null> {
+  if (data.byteLength < 12) return null;
   const view = new DataView(data);
   const kind = tag(view, 0);
   if (kind === "wOFF") {
-    for (let i = 0, n = view.getUint16(12); i < n; i++) {
+    if (data.byteLength < 44) return null;
+    const n = view.getUint16(12);
+    if (44 + n * 20 > data.byteLength) return null;
+    for (let i = 0; i < n; i++) {
       const at = 44 + i * 20;
       if (tag(view, at) !== name) continue;
       const offset = view.getUint32(at + 4), length = view.getUint32(at + 8), plain = view.getUint32(at + 12);
-      const bytes = new Uint8Array(data, offset, length);
-      return new DataView(length < plain ? await inflate(bytes) : bytes.slice().buffer);
+      if (offset + length > data.byteLength || length > plain || plain > MAX_TABLE_BYTES) return null;
+      if (length < plain) {
+        const inflated = await inflate(new Uint8Array(data, offset, length), plain);
+        return inflated ? new DataView(inflated) : null;
+      }
+      return new DataView(data, offset, length);
     }
     return null;
   }
   if (kind === "wOF2") return null;
   // A collection holds its fonts in turn; the first one speaks for it.
-  const start = kind === "ttcf" ? view.getUint32(12) : 0;
-  for (let i = 0, n = view.getUint16(start + 4); i < n; i++) {
+  let start = 0;
+  if (kind === "ttcf") {
+    if (data.byteLength < 16 || view.getUint32(8) === 0) return null;
+    start = view.getUint32(12);
+  }
+  if (start + 12 > data.byteLength) return null;
+  const n = view.getUint16(start + 4);
+  if (start + 12 + n * 16 > data.byteLength) return null;
+  for (let i = 0; i < n; i++) {
     const at = start + 12 + i * 16;
-    if (tag(view, at) === name) return new DataView(data, view.getUint32(at + 8), view.getUint32(at + 12));
+    if (tag(view, at) !== name) continue;
+    const offset = view.getUint32(at + 8), length = view.getUint32(at + 12);
+    if (offset + length > data.byteLength || length > MAX_TABLE_BYTES) return null;
+    return new DataView(data, offset, length);
   }
   return null;
 }
@@ -52,8 +101,10 @@ function isSafeFontFamily(name: string): boolean {
 
 /** The family of a name table: the typographic family where there is one, else the family, in English where it has it. */
 function familyOf(names: DataView): string | null {
+  if (names.byteLength < 6) return null;
   const count = names.getUint16(2);
   const strings = names.getUint16(4);
+  if (6 + count * 12 > names.byteLength || strings > names.byteLength) return null;
   let best: { rank: number; name: string } | null = null;
   for (let i = 0; i < count; i++) {
     const at = 6 + i * 12;
@@ -63,6 +114,7 @@ function familyOf(names: DataView): string | null {
     const roman = platform === 1 && encoding === 0;
     if (!unicode && !roman) continue;
     const length = names.getUint16(at + 8), offset = strings + names.getUint16(at + 10);
+    if (offset + length > names.byteLength) continue;
     let name = "";
     if (unicode) for (let k = 0; k + 1 < length; k += 2) name += String.fromCharCode(names.getUint16(offset + k));
     else for (let k = 0; k < length; k++) name += String.fromCharCode(names.getUint8(offset + k));
@@ -102,11 +154,14 @@ export async function fontInfo(data: ArrayBuffer): Promise<FontInfo | null> {
   const fvar = await table(data, "fvar");
   if (fvar && fvar.byteLength >= 16) {
     const axes = fvar.getUint16(4), count = fvar.getUint16(8), size = fvar.getUint16(10);
-    for (let i = 0; i < count; i++) {
-      const at = axes + i * size;
-      if (tag(fvar, at) !== "wght") continue;
-      const min = Math.round(fvar.getInt32(at + 4) / 65536), max = Math.round(fvar.getInt32(at + 12) / 65536);
-      if (min >= 1 && max <= 1000 && min < max) info.weight = `${min} ${max}`;
+    if (size >= 16) {
+      for (let i = 0; i < count; i++) {
+        const at = axes + i * size;
+        if (at + 16 > fvar.byteLength) break;
+        if (tag(fvar, at) !== "wght") continue;
+        const min = Math.round(fvar.getInt32(at + 4) / 65536), max = Math.round(fvar.getInt32(at + 12) / 65536);
+        if (min >= 1 && max <= 1000 && min < max) info.weight = `${min} ${max}`;
+      }
     }
   }
   return info;
