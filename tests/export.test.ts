@@ -47,6 +47,37 @@ describe("exportPandoc", () => {
     const out = exportPandoc(text);
     expect(out).toContain(FENCE + "ts\nlet a = 1\n" + FENCE);
   });
+
+  it("escapes backslashes and quotes in fenced div and inline span attributes", () => {
+    const oddTrailingBackslashBeforeQuote = /(?:^|[^\\])(?:\\\\)*\\"(?=\s|\})/;
+
+    const blockOut = exportPandoc("&& Foo\\ (x data-rk-canary=1)\n\nhello\n\n&&");
+    const headerLine = blockOut.split("\n")[0];
+    expect(headerLine).toBe('::: {.rk-ai author="Foo\\\\" model="x data-rk-canary=1"}');
+    expect(headerLine).not.toMatch(/author="Foo(?:\\\\)*\\"(?=\s|\})/);
+    expect(headerLine).not.toMatch(oddTrailingBackslashBeforeQuote);
+
+    for (const suffix of ["\\", "\\\\", "\\\\\\", '\\"', 'a"b\\']) {
+      const divHeader = exportPandoc(`&& Foo${suffix} (id${suffix})\n\nhi\n\n&&`).split("\n")[0];
+      expect(divHeader).not.toMatch(oddTrailingBackslashBeforeQuote);
+
+      const inlineOut = exportPandoc("&&hello&&[@k]", {
+        authorOf: () => ({ name: `Foo${suffix}`, family: `fam${suffix}` }),
+      });
+      expect(inlineOut).not.toMatch(oddTrailingBackslashBeforeQuote);
+
+      const quoteOut = exportPandoc("「hello」[@k]", {
+        authorOf: () => ({ name: `Foo${suffix}` }),
+      });
+      expect(quoteOut).not.toMatch(oddTrailingBackslashBeforeQuote);
+    }
+
+    expect(
+      exportPandoc("&&hello&&[@k]", {
+        authorOf: () => ({ name: 'Foo\\"bar\n\\', family: "data-rk-canary=1\\" }),
+      }),
+    ).toBe('[hello]{.rk-ai author="Foo\\\\\'bar\'\\\\" family="data-rk-canary=1\\\\"}');
+  });
 });
 
 describe("exportPlain keeps the source of a cited blockquote", () => {
