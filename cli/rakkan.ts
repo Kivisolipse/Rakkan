@@ -2,8 +2,9 @@
 // (skills/rakkan/scripts/rakkan.mjs), so an agent can check and sign what it
 // wrote without installing anything.
 
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { lint, parseBook, Parser, signRevision, type Author, type ExtraPrefix, type Rejected } from "../src/core";
 import { setLanguage, t } from "../src/i18n";
 
@@ -55,16 +56,35 @@ function vaultOf(file: string): Vault {
   }
 }
 
-function loadVault(root: string): Vault {
-  let settings: { bookPath?: string; extraPrefixes?: ExtraPrefix[] } = {};
+function isWithin(root: string, target: string): boolean {
+  const rel = relative(root, target);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+export function loadVault(root: string): Vault {
+  let settings: { bookPath?: unknown; extraPrefixes?: ExtraPrefix[] } = {};
   try {
-    settings = JSON.parse(readFileSync(join(root, ".obsidian/plugins/rakkan/data.json"), "utf8")) as typeof settings;
+    const parsed: unknown = JSON.parse(readFileSync(join(root, ".obsidian/plugins/rakkan/data.json"), "utf8"));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      settings = parsed as typeof settings;
+    }
   } catch {
     // Not installed in this vault, or never configured: the defaults.
   }
-  const extra = settings.extraPrefixes ?? [];
-  const book = join(root, settings.bookPath ?? "AUTHORS.md");
-  return { authors: existsSync(book) ? parseBook(readFileSync(book, "utf8"), extra) : {}, extra };
+  const extra = Array.isArray(settings.extraPrefixes) ? settings.extraPrefixes : [];
+  const bookPath =
+    typeof settings.bookPath === "string" && settings.bookPath.trim().length > 0 ? settings.bookPath : "AUTHORS.md";
+  if (isAbsolute(bookPath)) return { authors: {}, extra };
+  try {
+    const realRoot = realpathSync(root);
+    const candidate = resolve(realRoot, bookPath);
+    if (!isWithin(realRoot, candidate) || !existsSync(candidate)) return { authors: {}, extra };
+    const realBook = realpathSync(candidate);
+    if (!isWithin(realRoot, realBook) || !statSync(realBook).isFile()) return { authors: {}, extra };
+    return { authors: parseBook(readFileSync(realBook, "utf8"), extra), extra };
+  } catch {
+    return { authors: {}, extra };
+  }
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -150,4 +170,13 @@ function main(args: string[]): number {
   return command === "lint" ? lintCommand(rest, book ?? undefined) : signCommand(rest[0], rest[1], model ?? undefined);
 }
 
-process.exitCode = main(process.argv.slice(2));
+function isDirectRun(): boolean {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]);
+  } catch {
+    return false;
+  }
+}
+
+if (isDirectRun()) process.exitCode = main(process.argv.slice(2));
