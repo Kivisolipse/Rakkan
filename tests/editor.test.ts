@@ -1,10 +1,19 @@
 // Copy, paste and the commands that rewrite markers, on an editor state (no DOM).
 
 import { EditorSelection, EditorState, type TransactionSpec } from "@codemirror/state";
-import type { EditorView } from "@codemirror/view";
+import { EditorView, type DecorationSet } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
 import { annotate } from "../src/cm6/annotate";
-import { parseField, pasteWithOwners, rangePayload, type ClipPayload } from "../src/cm6/editor";
+import {
+  collapsedAt,
+  parseField,
+  pasteWithOwners,
+  rakkanEditor,
+  rangePayload,
+  refreshEffect,
+  type ClipPayload,
+} from "../src/cm6/editor";
+import type { StyleSettings } from "../src/cm6/resolve";
 import { markSelection, pasteAsAI, stripSelection } from "../src/obsidian/commands";
 import { owners } from "./helpers";
 
@@ -165,5 +174,155 @@ describe("removing markers in the selection", () => {
     const v = view("人 &&AI&& 人\n\n&& Claude\n\nAI\n\n&&\n|");
     stripSelection(v);
     expect(text(v)).toBe("人 AI 人\n\nAI\n\n");
+  });
+});
+
+describe("collapseField caching and updates", () => {
+  const collapseDecos = (state: EditorState): DecorationSet => {
+    const decos = state.facet(EditorView.decorations);
+    const set = decos.find((d): d is DecorationSet => typeof d !== "function");
+    if (!set) throw new Error("expected collapseField DecorationSet");
+    return set;
+  };
+
+  const rangeList = (set: DecorationSet): Array<[number, number]> => {
+    const out: Array<[number, number]> = [];
+    const cur = set.iter();
+    while (cur.value) {
+      out.push([cur.from, cur.to]);
+      cur.next();
+    }
+    return out;
+  };
+
+  function createCollapseState(doc: string, options?: { hide?: () => boolean; multiCursor?: boolean }) {
+    const hide = options?.hide ?? (() => true);
+    return EditorState.create({
+      doc,
+      extensions: [
+        ...(options?.multiCursor ? [EditorState.allowMultipleSelections.of(true)] : []),
+        rakkanEditor({
+          styles: () => ({}) as StyleSettings,
+          hideMarkers: hide,
+          stripOnCopy: () => true,
+          autoAnnotate: () => false,
+        }),
+      ],
+    });
+  }
+
+  const sampleDoc = "Human intro text.\n\n&& Claude\n\nAI paragraph one.\n\n&&\n\nHuman middle text.\n\n&& GPT\n\nAI paragraph two.\n\n&&\n\nHuman outro.";
+
+  it("reuses DecorationSet on empty transactions and cursor moves outside block markers", () => {
+    let state = createCollapseState(sampleDoc);
+    const initialSet = collapseDecos(state);
+    const openerPos = sampleDoc.indexOf("&& Claude");
+    expect(rangeList(initialSet)).toHaveLength(4);
+    expect(collapsedAt(state, openerPos)).toBe(true);
+
+    // Empty transaction
+    state = state.update({}).state;
+    expect(collapseDecos(state)).toBe(initialSet);
+    expect(collapsedAt(state, openerPos)).toBe(true);
+
+    // Cursor moves within plain human text and inside AI body text (outside markers)
+    for (const pos of [5, 10, sampleDoc.indexOf("AI paragraph one"), sampleDoc.indexOf("Human middle"), sampleDoc.indexOf("Human outro")]) {
+      state = state.update({ selection: EditorSelection.cursor(pos) }).state;
+      expect(collapseDecos(state)).toBe(initialSet);
+      expect(collapsedAt(state, openerPos)).toBe(true);
+    }
+  });
+
+  it("rebuilds when cursor enters or leaves a block marker and reuses while staying inside the same marker", () => {
+    let state = createCollapseState(sampleDoc);
+    const initialSet = collapseDecos(state);
+    const openerPos = sampleDoc.indexOf("&& Claude");
+
+    // Enter first block opener
+    state = state.update({ selection: EditorSelection.cursor(openerPos) }).state;
+    const insideOpenerSet = collapseDecos(state);
+    expect(insideOpenerSet).not.toBe(initialSet);
+    expect(rangeList(insideOpenerSet)).toHaveLength(3);
+    expect(collapsedAt(state, openerPos)).toBe(false);
+
+    // Move within the same block opener -> reuses DecorationSet
+    state = state.update({ selection: EditorSelection.cursor(openerPos + 4) }).state;
+    expect(collapseDecos(state)).toBe(insideOpenerSet);
+    expect(collapsedAt(state, openerPos)).toBe(false);
+
+    // Leave the block opener back to plain text -> rebuilds
+    state = state.update({ selection: EditorSelection.cursor(0) }).state;
+    const leftOpenerSet = collapseDecos(state);
+    expect(leftOpenerSet).not.toBe(insideOpenerSet);
+    expect(rangeList(leftOpenerSet)).toHaveLength(4);
+    expect(collapsedAt(state, openerPos)).toBe(true);
+  });
+
+  it("handles multi-cursor selections touching overlapping or multiple block ranges", () => {
+    let state = createCollapseState(sampleDoc, { multiCursor: true });
+    const opener1 = sampleDoc.indexOf("&& Claude");
+    const opener2 = sampleDoc.indexOf("&& GPT");
+
+    // Two cursors inside the same opener range -> deduplicated to [0]
+    state = state.update({
+      selection: EditorSelection.create([EditorSelection.cursor(opener1), EditorSelection.cursor(opener1 + 5)]),
+    }).state;
+    const sameRangeSet = collapseDecos(state);
+    expect(rangeList(sameRangeSet)).toHaveLength(3);
+    expect(collapsedAt(state, opener1)).toBe(false);
+    expect(collapsedAt(state, opener2)).toBe(true);
+
+    // Single cursor in the same opener range -> still [0], reuses DecorationSet
+    state = state.update({ selection: EditorSelection.cursor(opener1 + 2) }).state;
+    expect(collapseDecos(state)).toBe(sameRangeSet);
+
+    // Two cursors touching two different openers -> [0, 2], rebuilds
+    state = state.update({
+      selection: EditorSelection.create([EditorSelection.cursor(opener1), EditorSelection.cursor(opener2)]),
+    }).state;
+    const twoRangesSet = collapseDecos(state);
+    expect(twoRangesSet).not.toBe(sameRangeSet);
+    expect(rangeList(twoRangesSet)).toHaveLength(2);
+    expect(collapsedAt(state, opener1)).toBe(false);
+    expect(collapsedAt(state, opener2)).toBe(false);
+  });
+
+  it("rebuilds on document changes, refreshEffect, and hideMarkers toggling", () => {
+    let hide = true;
+    let state = createCollapseState(sampleDoc, { hide: () => hide });
+    const initialSet = collapseDecos(state);
+    const openerPos = sampleDoc.indexOf("&& Claude");
+
+    // Document edit rebuilds
+    state = state.update({ changes: { from: 0, to: 0, insert: "Prefix " } }).state;
+    const editedSet = collapseDecos(state);
+    expect(editedSet).not.toBe(initialSet);
+    expect(collapsedAt(state, openerPos + 7)).toBe(true);
+
+    // refreshEffect rebuilds
+    state = state.update({ effects: refreshEffect.of(null) }).state;
+    const refreshedSet = collapseDecos(state);
+    expect(refreshedSet).not.toBe(editedSet);
+    expect(collapsedAt(state, openerPos + 7)).toBe(true);
+
+    // Toggle hideMarkers off -> collapses cleared
+    hide = false;
+    state = state.update({}).state;
+    const hiddenOffSet = collapseDecos(state);
+    expect(rangeList(hiddenOffSet)).toHaveLength(0);
+    expect(collapsedAt(state, openerPos + 7)).toBe(false);
+
+    // Stay off across cursor move -> reuses DecorationSet
+    state = state.update({ selection: EditorSelection.cursor(5) }).state;
+    expect(collapseDecos(state)).toBe(hiddenOffSet);
+    expect(collapsedAt(state, openerPos + 7)).toBe(false);
+
+    // Toggle hideMarkers back on -> rebuilds
+    hide = true;
+    state = state.update({}).state;
+    const hiddenOnSet = collapseDecos(state);
+    expect(hiddenOnSet).not.toBe(hiddenOffSet);
+    expect(rangeList(hiddenOnSet)).toHaveLength(4);
+    expect(collapsedAt(state, openerPos + 7)).toBe(true);
   });
 });

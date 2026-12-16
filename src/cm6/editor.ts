@@ -347,6 +347,14 @@ function pasteHandler(e: ClipboardEvent, view: EditorView) {
 // ── Collapsing block lines ──────────────────────────────────────────────
 
 const BLANK = /^\s*$/;
+const blockHidden = Decoration.replace({ block: true });
+
+interface CollapsibleRange {
+  from: number;
+  to: number;
+}
+
+const collapsibleRangeCache = new WeakMap<ParseResult, CollapsibleRange[]>();
 
 /**
  * Ranges to collapse away from the cursor: each block opener with the blank
@@ -354,10 +362,12 @@ const BLANK = /^\s*$/;
  * line on the outer side stays as the paragraph break, so the text around a
  * block keeps its normal spacing.
  */
-function collapsibleRanges(state: EditorState): Array<{ from: number; to: number }> {
-  const { doc } = state;
+function collapsibleRanges(state: EditorState): CollapsibleRange[] {
   const r = state.field(parseField);
-  const out: Array<{ from: number; to: number }> = [];
+  const cached = collapsibleRangeCache.get(r);
+  if (cached) return cached;
+  const { doc } = state;
+  const out: CollapsibleRange[] = [];
   const blank = (n: number) => BLANK.test(doc.line(n).text);
   for (const b of r.blocks) {
     const open = b.openLine + 1;
@@ -374,18 +384,66 @@ function collapsibleRanges(state: EditorState): Array<{ from: number; to: number
   }
   // Merge ranges that touch (an empty block collapses as one piece).
   out.sort((a, b) => a.from - b.from);
-  const merged: typeof out = [];
+  const merged: CollapsibleRange[] = [];
   for (const x of out) {
     const last = merged[merged.length - 1];
     if (last && x.from <= last.to + 1) last.to = Math.max(last.to, x.to);
     else merged.push({ ...x });
   }
+  collapsibleRangeCache.set(r, merged);
   return merged;
+}
+
+/** Sorted, deduplicated indices into `ranges` that touch any selection range. */
+function touchedRangeIndices(state: EditorState, ranges: readonly CollapsibleRange[]): number[] {
+  const touched: number[] = [];
+  if (!ranges.length) return touched;
+  const selRanges = state.selection.ranges;
+  for (const sel of selRanges) {
+    let lo = 0;
+    let hi = ranges.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (ranges[mid].to < sel.from) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo; i < ranges.length && ranges[i].from <= sel.to; i++) {
+      touched.push(i);
+    }
+  }
+  if (touched.length > 1 && selRanges.length > 1) {
+    touched.sort((a, b) => a - b);
+    let w = 1;
+    for (let i = 1; i < touched.length; i++) {
+      if (touched[i] !== touched[w - 1]) touched[w++] = touched[i];
+    }
+    touched.length = w;
+  }
+  return touched;
+}
+
+function sameIndices(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function buildCollapseDecorations(ranges: readonly CollapsibleRange[], touched: readonly number[]): DecorationSet {
+  const decos: Range<Decoration>[] = [];
+  let t = 0;
+  for (let i = 0; i < ranges.length; i++) {
+    if (t < touched.length && touched[t] === i) {
+      t++;
+      continue;
+    }
+    decos.push(blockHidden.range(ranges[i].from, ranges[i].to));
+  }
+  return Decoration.set(decos);
 }
 
 const collapsedCache = new WeakMap<EditorState, DecorationSet>();
 
-function collapsedAt(state: EditorState, pos: number): boolean {
+export function collapsedAt(state: EditorState, pos: number): boolean {
   const set = collapsedCache.get(state);
   if (!set) return false;
   let hit = false;
@@ -396,20 +454,53 @@ function collapsedAt(state: EditorState, pos: number): boolean {
   return hit;
 }
 
+interface CollapseState {
+  set: DecorationSet;
+  hide: boolean;
+  touched: number[];
+}
+
 function collapseField(cfg: RakkanEditorConfig) {
-  const compute = (state: EditorState): DecorationSet => {
-    let set = Decoration.none;
-    if (cfg.hideMarkers(state)) {
-      const ranges = collapsibleRanges(state).filter((x) => !touches(state, x.from, x.to));
-      set = Decoration.set(ranges.map((x) => Decoration.replace({ block: true }).range(x.from, x.to)));
+  const compute = (state: EditorState): CollapseState => {
+    const hide = cfg.hideMarkers(state);
+    if (!hide) {
+      collapsedCache.set(state, Decoration.none);
+      return { set: Decoration.none, hide: false, touched: [] };
     }
+    const ranges = collapsibleRanges(state);
+    const touched = touchedRangeIndices(state, ranges);
+    const set = buildCollapseDecorations(ranges, touched);
     collapsedCache.set(state, set);
-    return set;
+    return { set, hide: true, touched };
   };
-  return StateField.define<DecorationSet>({
+  return StateField.define<CollapseState>({
     create: compute,
-    update: (_v, tr) => compute(tr.state),
-    provide: (f) => EditorView.decorations.from(f),
+    update(prev, tr) {
+      const hide = cfg.hideMarkers(tr.state);
+      if (!hide) {
+        if (!prev.hide) {
+          collapsedCache.set(tr.state, prev.set);
+          return prev;
+        }
+        collapsedCache.set(tr.state, Decoration.none);
+        return { set: Decoration.none, hide: false, touched: [] };
+      }
+      const refreshed = tr.effects.some((e) => e.is(refreshEffect));
+      if (prev.hide && !tr.docChanged && !tr.selection && !refreshed) {
+        collapsedCache.set(tr.state, prev.set);
+        return prev;
+      }
+      const ranges = collapsibleRanges(tr.state);
+      const touched = touchedRangeIndices(tr.state, ranges);
+      if (prev.hide && !tr.docChanged && !refreshed && sameIndices(touched, prev.touched)) {
+        collapsedCache.set(tr.state, prev.set);
+        return prev;
+      }
+      const set = buildCollapseDecorations(ranges, touched);
+      collapsedCache.set(tr.state, set);
+      return { set, hide: true, touched };
+    },
+    provide: (f) => EditorView.decorations.from(f, (v) => v.set),
   });
 }
 
