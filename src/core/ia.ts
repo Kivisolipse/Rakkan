@@ -10,12 +10,10 @@
 // Ranges are `location,length` in grapheme clusters, counted from 0.
 
 import type { Author } from "./authors";
-import { applyEdits, type TextEdit } from "./edits";
 import { parse } from "./parse";
 import { rewriteLine } from "./rewrite";
 import { signatureLabel } from "./signature";
 import { stripMarkers } from "./strip";
-import type { InlineSpan } from "./types";
 
 // ── SHA-256 ─────────────────────────────────────────────────────────────
 
@@ -180,7 +178,7 @@ export function parseIA(split: IASplit): IAParsed | null {
       }
     }
     if (colon < 0) continue;
-    const key = entry.slice(1, colon).replaceAll("\\:", ":").trim();
+    const key = entry.slice(1, colon).replace(/\\:/g, ":").trim();
     const id = /<([^<>]*)>/.exec(key);
     const name = key.replace(/<[^<>]*>.*$/, "").replace(/,.*$/, "").trim();
     authors.push({ kind, name, ...(id ? { id: id[1] } : {}), ranges: parseRanges(entry.slice(colon + 1)) });
@@ -194,24 +192,22 @@ const HOLE = String.fromCharCode(0xe000);
 
 /**
  * Write `owners` (one `A` or `H` per UTF-16 unit of `plain`) into the text as
- * Rakkan markers, counting the AI characters left unmarked on lines that cannot
- * carry markers (code, quotes).
+ * Rakkan markers. Lines that cannot carry markers (code, quotes) stay as they are.
  */
+export function applyOwners(plain: string, owners: string, keys: Array<string | undefined> = []): string {
+  return writeOwners(plain, owners, keys).text;
+}
+
+/** As applyOwners, also counting the AI characters left unmarked on lines that cannot carry markers. */
 function writeOwners(plain: string, owners: string, keys: Array<string | undefined>): { text: string; unmarked: number } {
   let unmarked = 0;
   const r = parse(plain);
-  const edits: TextEdit[] = [];
-  let spanIdx = 0;
+  const edits: Array<{ from: number; to: number; insert: string }> = [];
   r.lines.forEach((line, i) => {
     const ctx = r.lineContexts[i];
     const text = plain.slice(line.from, line.to);
     // A line with a quote cannot be rewritten as it is: stand a single character in for each quote.
-    while (spanIdx < r.spans.length && r.spans[spanIdx].from < line.from) spanIdx++;
-    const quotes: InlineSpan[] = [];
-    while (spanIdx < r.spans.length && r.spans[spanIdx].from <= line.to) {
-      const s = r.spans[spanIdx++];
-      if (s.type === "quote" && s.to <= line.to) quotes.push(s);
-    }
+    const quotes = r.spans.filter((s) => s.type === "quote" && s.from >= line.from && s.to <= line.to);
     const mask = quotes.length > 0 && !text.includes(HOLE);
     let masked = text;
     const at: number[] = []; // masked offset → plain offset
@@ -250,7 +246,9 @@ function writeOwners(plain: string, owners: string, keys: Array<string | undefin
       if (ctx.mode !== "other" || ctx.codeFence !== undefined) for (let o = line.from; o < line.to; o++) if (owners[o] === "A" && !/\s/.test(plain[o])) unmarked++;
     } else if (next !== text) edits.push({ from: line.from, to: line.to, insert: next });
   });
-  return { text: applyEdits(plain, edits), unmarked };
+  let out = plain;
+  for (const e of edits.reverse()) out = out.slice(0, e.from) + e.insert + out.slice(e.to);
+  return { text: out, unmarked };
 }
 
 export interface FromIA {
@@ -433,7 +431,7 @@ export interface ToIAOptions {
   human?: string;
 }
 
-const esc = (s: string) => s.replaceAll(":", "\\:").replace(/\r?\n/g, " ");
+const esc = (s: string) => s.replace(/:/g, "\\:").replace(/\r?\n/g, " ");
 
 /** Turn a note with Rakkan markers into plain text followed by an iA annotation block. */
 export function toIA(text: string, opts: ToIAOptions = {}): string {

@@ -8,7 +8,7 @@
 import { keyFromName } from "./authors";
 import { indexAt, parse } from "./parse";
 import { carry } from "./pasteedits";
-import { atomicRanges, rewriteCodeLine, rewriteLine, type Char, type Owner } from "./rewrite";
+import { atomicRanges, rewriteCodeLine, rewriteLineDetailed, type Char, type Owner } from "./rewrite";
 import { stripMarkers, type Stripped } from "./strip";
 import { TASK_RE } from "./syntax";
 import type { Attr, ParseResult } from "./types";
@@ -73,25 +73,16 @@ function attrAt(r: ParseResult, pos: number): Attr | undefined {
   return r.segments[indexAt(r.segments, pos)]?.attr;
 }
 
-export interface SignRevisionOptions {
-  before?: ParseResult;
-  after?: ParseResult;
-  beforeStripped?: Stripped;
-  afterStripped?: Stripped;
-}
-
 /**
  * Mark what `revised` changed in `original` as written by the model `key`
  * (unnamed without one). Lines that need no new marks are left exactly as the
  * revision wrote them.
  */
-export function signRevision(original: string, revised: string, key?: string, options?: SignRevisionOptions): Signed {
-  const hasBefore = options?.before?.text === original;
-  const hasAfter = options?.after?.text === revised;
-  const before = hasBefore ? options.before! : parse(original);
-  const after = hasAfter ? options.after! : parse(revised);
-  const a = (hasBefore || !options?.before) && options?.beforeStripped ? options.beforeStripped : stripMarkers(before);
-  const b = (hasAfter || !options?.after) && options?.afterStripped ? options.afterStripped : stripMarkers(after);
+export function signRevision(original: string, revised: string, key?: string): Signed {
+  const before = parse(original);
+  const after = parse(revised);
+  const a = stripMarkers(before);
+  const b = stripMarkers(after);
 
   // The diff carries one character per owner: H for plain human text, A for the change, the rest made up here.
   const whos = new Map<string, Who>([
@@ -249,15 +240,15 @@ export function signRevision(original: string, revised: string, key?: string, op
       quoted || mixed.has(n)
       ? null
       : ctx.mode === "prose"
-        ? rewriteLine(line, ctx, edit(ctx.prefix), { split: split.get(n), units: true })
+        ? rewriteLineDetailed(line, ctx, edit(ctx.prefix), { split: split.get(n), units: true })
         : ctx.mode === "code" && ctx.pair !== "quote" // sign leaves quotes to the person (reported as unmarked)
           ? rewriteCodeLine(line, ctx, edit(0))
           : null;
-    if (done === null) {
+    if (!done) {
       unmarked.push(n);
       continue;
     }
-    text += revised.slice(last, from) + done;
+    text += revised.slice(last, from) + done.text;
     last = to;
   }
   text += revised.slice(last);

@@ -524,6 +524,7 @@ export interface LineResult {
   spans: InlineSpan[];
   claims: Claim[];
   diagnostics: Array<{ from: number; to: number; code: DiagnosticCode; message: string }>;
+  endsInComment: boolean;
 }
 
 function compact(
@@ -555,7 +556,7 @@ export function parseLine(text: string, ctx: LineCtx): LineResult {
   const role = new Array<Role>(n).fill("text");
   const attr = new Array<Attr>(n).fill(ctx.base);
   const mark = new Array<MarkType | undefined>(n).fill(undefined);
-  const result: LineResult = { segments: [], spans: [], claims: [], diagnostics: [] };
+  const result: LineResult = { segments: [], spans: [], claims: [], diagnostics: [], endsInComment: false };
 
   if (ctx.mode === "plain" || n === 0) {
     result.segments = n ? [{ from: 0, to: n, role: "text", attr: ctx.base }] : [];
@@ -571,6 +572,7 @@ export function parseLine(text: string, ctx: LineCtx): LineResult {
     literalRuns: ctx.literalRuns,
     rendered: ctx.rendered,
   });
+  result.endsInComment = scan.endsInComment;
 
   for (const s of scan.skips) {
     if (s.type === "comment") for (let k = s.from; k < s.to; k++) role[k] = "meta";

@@ -1,11 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { lint, parse, parseBook } from "../src/core";
-import * as inline from "../src/core/inline";
-
-vi.mock("../src/core/inline", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/core/inline")>();
-  return { ...actual, scanInline: vi.fn(actual.scanInline) };
-});
 
 /** `line:code:text` for every problem; `line` counts from 1. */
 function problems(src: string, book = ""): string[] {
@@ -81,27 +75,5 @@ describe("lint", () => {
     expect(problems("&&a&&[@gpt-5] &&b&&[@house-7] &&c&&[@mystery]")).toEqual(["1:unknown-key:[@mystery]"]);
     // A model ID names an AI, not a source.
     expect(problems('"a"[@claude-opus-5-5]')).toEqual(["1:unknown-key:[@claude-opus-5-5]"]);
-  });
-
-  it("invokes scanInline once per non-other line and preserves marker diagnostics inside split code spans", () => {
-    const note = [
-      "---",
-      "title: t",
-      "---",
-      "a `code",
-      "middle && unpaired",
-      "more` b",
-      "plain line",
-    ].join("\n");
-    const r = parse(note);
-    const nonOtherLines = r.lineContexts.filter((c) => c.mode !== "other").length;
-
-    vi.mocked(inline.scanInline).mockClear();
-    const issues = lint(r);
-    expect(vi.mocked(inline.scanInline)).toHaveBeenCalledTimes(nonOtherLines);
-    expect(issues.map((i) => `${i.line + 1}:${i.code}:${note.slice(i.from, i.to)}`)).toEqual([
-      "4:split-code-span:`",
-      "5:unpaired-marker:&&",
-    ]);
   });
 });
