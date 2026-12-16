@@ -246,4 +246,39 @@ describe("dirty-range incremental parseField + annotate", () => {
     expect(_perfCounters.codePoints).toBe(0);
     expect(afterOrphan.stats).toEqual(parse(state.doc.toString()).stats);
   });
+
+  it("clears stale hasUnclosedFence metadata when an earlier edit closes the fence", () => {
+    const initial = [
+      "Header line",
+      "Line 1",
+      "Line 2",
+      "Line 3",
+      "```",
+      "inside fence",
+      "after line",
+    ].join("\n");
+
+    let state = EditorState.create({
+      doc: initial,
+      extensions: [parseField],
+    });
+    expect(state.field(parseField).diagnostics.some((d) => d.code === "unclosed-fence")).toBe(true);
+
+    // Insert an opening fence on Line 2 so the original unclosed fence on line 4 closes it.
+    const line2Pos = state.doc.line(3).from;
+    state = state.update({
+      changes: { from: line2Pos, to: line2Pos, insert: "```\n" },
+    }).state;
+    expect(snapshot(state.field(parseField))).toEqual(snapshot(parse(state.doc.toString())));
+    expect(state.field(parseField).diagnostics.some((d) => d.code === "unclosed-fence")).toBe(false);
+
+    // Subsequent edit after the former unclosed fence line must update incrementally (no stale full parse) and match fresh parse.
+    _perfCounters.reset();
+    const tailPos = state.doc.length;
+    state = state.update({
+      changes: { from: tailPos, to: tailPos, insert: " updated" },
+    }).state;
+    expect(_perfCounters.fullParse).toBe(0);
+    expect(snapshot(state.field(parseField))).toEqual(snapshot(parse(state.doc.toString())));
+  });
 });

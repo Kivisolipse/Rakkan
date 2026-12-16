@@ -26,7 +26,7 @@ import {
   extractPaths,
   filterDeniedListing,
   isListingTool,
-  isMarkdownPath,
+  isMarkdownTarget,
   isNotFoundError,
   resolveCandidateRoots,
 } from "./policy";
@@ -160,21 +160,23 @@ export function humanLost(
   revised: ParseResult,
   originalStripped?: Stripped,
   revisedStripped?: Stripped,
+  requireHumanAttribution = false,
 ): number {
   const a = originalStripped ?? stripMarkers(original);
   const b = revisedStripped ?? stripMarkers(revised);
   const codes = humanCodes(original, a.map);
   const carried = carryOwners(a.text, codes, b.text);
-  const count = (text: string, owners: string) => {
+  const revisedCodes = requireHumanAttribution ? humanCodes(revised, b.map) : null;
+  const count = (text: string, owners: string, actual?: string | null) => {
     let n = 0;
     let off = 0;
     for (const ch of text) {
-      if (owners[off] === "H" && /\S/.test(ch)) n++;
+      if (owners[off] === "H" && (!actual || actual[off] === "H") && /\S/.test(ch)) n++;
       off += ch.length;
     }
     return n;
   };
-  return Math.max(0, count(a.text, codes) - count(b.text, carried.owners));
+  return Math.max(0, count(a.text, codes) - count(b.text, carried.owners, revisedCodes));
 }
 
 const pct = (n: number, total: number) => (total ? `${Math.round((n / total) * 1000) / 10}%` : "-");
@@ -277,6 +279,7 @@ export function createHandlers(deps: RakkanHandlerDeps): Record<string, (args: R
 
     const beforePromise = readNote(path);
     const bookPromise = loadBook();
+    bookPromise.catch(() => {});
     const before = await beforePromise;
     // The note is signed as it is, line ends and all (SPEC §3): only the edits take the note's line end.
     const original = before;
@@ -582,7 +585,7 @@ function main() {
           }
           const existing = await readExistingNote(args.path);
           if (existing.exists) {
-            const lost = humanLost(parse(existing.content), parse(args.content));
+            const lost = humanLost(parse(existing.content), parse(args.content), undefined, undefined, true);
             if (lost > 0) {
               return `write_file would delete or replace ${lost} human-written character${lost > 1 ? "s" : ""} in ${args.path}. Human text is kept as written here: use rakkan_sign or keep the existing human text intact. Nothing was written.`;
             }
@@ -591,7 +594,7 @@ function main() {
           if (typeof args.path !== "string") {
             return "edit_file requires a string path argument while --keep-human is enabled.";
           }
-          if (isMarkdownPath(args.path)) {
+          if (isMarkdownTarget(args.path, candidateRoots)) {
             return `edit_file is disabled for Markdown notes (${args.path}) while --keep-human is enabled. Use rakkan_sign instead so human-written text is preserved.`;
           }
         } else if (kind === "move") {
@@ -614,12 +617,12 @@ function main() {
           if (src === null || dst === null) {
             return "move_file requires string source and destination arguments while --keep-human is enabled.";
           }
-          if (isMarkdownPath(src) || isMarkdownPath(dst)) {
+          if (isMarkdownTarget(src, candidateRoots) || isMarkdownTarget(dst, candidateRoots)) {
             return `move_file is disabled for Markdown notes while --keep-human is enabled. Use rakkan_sign to edit notes while preserving human-written text.`;
           }
         } else if (kind === "delete") {
           const targetPaths = extractPaths(args);
-          if (targetPaths.length === 0 || targetPaths.some((p) => isMarkdownPath(p))) {
+          if (targetPaths.length === 0 || targetPaths.some((p) => isMarkdownTarget(p, candidateRoots))) {
             return `${toolName} is disabled for Markdown notes while --keep-human is enabled. Human-written text cannot be deleted.`;
           }
         }

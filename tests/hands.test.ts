@@ -125,6 +125,7 @@ describe("hands variables", () => {
 
   it("provides shared CSS font stack helpers and keeps FangSong non-generic", () => {
     expect(isGeneric("serif")).toBe(true);
+    expect(isGeneric("ui-sans-serif")).toBe(true);
     expect(isGeneric("UI-Rounded")).toBe(true);
     expect(isGeneric("BlinkMacSystemFont")).toBe(true);
     expect(isGeneric("FangSong")).toBe(false);
@@ -138,6 +139,7 @@ describe("hands variables", () => {
     expect(quoteCss('A "B" \\ C')).toBe('"A \\"B\\" \\\\ C"');
     expect(cssFamily("serif")).toBe("serif");
     expect(cssFamily("ui-serif")).toBe("ui-serif");
+    expect(cssFamily("ui-sans-serif")).toBe("ui-sans-serif");
     expect(cssFamily("FangSong")).toBe('"FangSong"');
     expect(cssFamily('A "B"')).toBe('"A \\"B\\""');
   });

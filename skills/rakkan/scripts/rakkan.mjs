@@ -1818,6 +1818,7 @@ var Parser = class {
         );
       }
     }
+    const keepUnclosedFence = prevMeta.hasUnclosedFence && endOld < prevMeta.unclosedFenceLine;
     const meta = {
       doc: newDoc,
       text: null,
@@ -1827,8 +1828,8 @@ var Parser = class {
       lastContentLine: newLastContentLine,
       firstLineIsFrontmatterOpener: prevMeta.firstLineIsFrontmatterOpener,
       hasUnclosedBlock: false,
-      hasUnclosedFence: prevMeta.hasUnclosedFence,
-      unclosedFenceLine: prevMeta.hasUnclosedFence ? prevMeta.unclosedFenceLine + lineDelta : -1,
+      hasUnclosedFence: keepUnclosedFence,
+      unclosedFenceLine: keepUnclosedFence ? prevMeta.unclosedFenceLine + lineDelta : -1,
       structs,
       endStates,
       blockAttr,

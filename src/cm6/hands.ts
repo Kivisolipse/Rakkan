@@ -457,7 +457,7 @@ export interface FaceSpec {
 }
 
 // Not fangsong: Windows has a font named FangSong, which is what a stack usually means by it.
-const GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-\w+|math|emoji|-apple-system|BlinkMacSystemFont)$/i;
+const GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-[\w-]+|math|emoji|-apple-system|BlinkMacSystemFont)$/i;
 
 /** A generic family: serif, sans-serif, system-ui and the like. */
 export const isGeneric = (name: string) => GENERIC.test(name);

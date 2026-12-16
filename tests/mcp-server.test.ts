@@ -73,6 +73,7 @@ readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line
             { name: "write_file" },
             { name: "edit_file" },
             { name: "move_file" },
+            { name: "delete_file" },
             { name: "list_directory" },
             { name: "directory_tree" },
             { name: "search_files" },
@@ -105,6 +106,9 @@ readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line
         } else if (name === "move_file") {
           fs.renameSync(resolveTarget(args.source), resolveTarget(args.destination));
           ok(m.id, "moved");
+        } else if (name === "delete_file") {
+          fs.unlinkSync(resolveTarget(args.path));
+          ok(m.id, "deleted");
         } else if (name === "list_directory") {
           const entries = fs.readdirSync(resolveTarget(args.path ?? "."), { withFileTypes: true });
           const lines = entries.map((e) => (e.isDirectory() ? "[DIR] " : "[FILE] ") + e.name);
@@ -391,6 +395,69 @@ describe("rakkan-mcp proxy policy enforcement", () => {
     })) as JsonRpcMessage;
     expect(newFileRes.result?.isError).toBeUndefined();
     expect(fs.readFileSync(path.join(vaultDir, "brand-new.md"), "utf8")).toBe("&&Fresh note&&[@gpt-5]\n");
+  });
+
+  it("rejects write_file re-attributing human text as AI under --keep-human", async () => {
+    const client = spawnProxy(["--keep-human"]);
+
+    const inlineWrapRes = (await client.request({
+      jsonrpc: "2.0",
+      id: 40,
+      method: "tools/call",
+      params: { name: "write_file", arguments: { path: "note.md", content: "&&Original human prose.&&[@gpt-5]\n" } },
+    })) as JsonRpcMessage;
+    expect(inlineWrapRes.result?.isError).toBe(true);
+    expect(fs.readFileSync(path.join(vaultDir, "note.md"), "utf8")).toBe("Original human prose.\n");
+
+    const blockWrapRes = (await client.request({
+      jsonrpc: "2.0",
+      id: 41,
+      method: "tools/call",
+      params: { name: "write_file", arguments: { path: "note.md", content: "&& GPT (gpt-5)\n\nOriginal human prose.\n\n&&\n" } },
+    })) as JsonRpcMessage;
+    expect(blockWrapRes.result?.isError).toBe(true);
+    expect(fs.readFileSync(path.join(vaultDir, "note.md"), "utf8")).toBe("Original human prose.\n");
+    expect(childCalls().filter((c) => c.name === "write_file")).toHaveLength(0);
+  });
+
+  it("blocks extensionless symlinks pointing to Markdown notes for edit_file, move_file, and delete_file under --keep-human", async () => {
+    fs.symlinkSync(path.join(vaultDir, "note.md"), path.join(vaultDir, "alias"));
+    const client = spawnProxy(["--keep-human"]);
+
+    const editRes = (await client.request({
+      jsonrpc: "2.0",
+      id: 50,
+      method: "tools/call",
+      params: { name: "edit_file", arguments: { path: "alias", edits: [{ oldText: "Original", newText: "Changed" }] } },
+    })) as JsonRpcMessage;
+    expect(editRes.result?.isError).toBe(true);
+
+    const moveSrcRes = (await client.request({
+      jsonrpc: "2.0",
+      id: 51,
+      method: "tools/call",
+      params: { name: "move_file", arguments: { source: "alias", destination: "other" } },
+    })) as JsonRpcMessage;
+    expect(moveSrcRes.result?.isError).toBe(true);
+
+    const moveDstRes = (await client.request({
+      jsonrpc: "2.0",
+      id: 52,
+      method: "tools/call",
+      params: { name: "move_file", arguments: { source: "config.json", destination: "alias" } },
+    })) as JsonRpcMessage;
+    expect(moveDstRes.result?.isError).toBe(true);
+
+    const deleteRes = (await client.request({
+      jsonrpc: "2.0",
+      id: 53,
+      method: "tools/call",
+      params: { name: "delete_file", arguments: { path: "alias" } },
+    })) as JsonRpcMessage;
+    expect(deleteRes.result?.isError).toBe(true);
+
+    expect(fs.readFileSync(path.join(vaultDir, "note.md"), "utf8")).toBe("Original human prose.\n");
+    expect(childCalls()).toHaveLength(0);
   });
 
   it("filters denied entries from list_directory, directory_tree, and search_files", async () => {
