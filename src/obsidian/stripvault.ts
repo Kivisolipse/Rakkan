@@ -329,6 +329,16 @@ export class StripVaultModal extends Modal {
     // The archive first: no note loses its markers before they are on disk.
     const existing = await readArchive(this.app);
     if (existing === "unreadable") return finishError(t("{path} 无法读取，未修改任何笔记。请先移走或修复该文件。", { path: archivePath() }));
+    if (signal.aborted) {
+      this.running = false;
+      this.renderSummary({
+        done: 0,
+        skipped: [],
+        stopped: items.map((i) => i.file.path),
+        archiveUpdated: true,
+      });
+      return;
+    }
     const archive = existing ?? emptyArchive();
     const entries = new Map<Item, ArchiveEntry>();
     for (const i of items) entries.set(i, { path: i.file.path, sha256: i.note.sha256, edits: i.note.edits });
@@ -367,7 +377,12 @@ export class StripVaultModal extends Modal {
     if (untouched.length) {
       const drop = new Set(untouched.map((i) => entries.get(i)));
       archive.notes = archive.notes.filter((e) => !drop.has(e));
-      archiveUpdated = await writeArchive(this.app, archive);
+      if (archive.notes.length) {
+        archiveUpdated = await writeArchive(this.app, archive);
+      } else {
+        const file = this.app.vault.getFileByPath(archivePath());
+        if (file) await this.app.fileManager.trashFile(file).catch(() => (archiveUpdated = false));
+      }
     }
     this.running = false;
     this.renderSummary({
@@ -393,6 +408,7 @@ export class RestoreArchiveModal extends Modal {
   private abort: AbortController | null = null;
   private cancelBtn: HTMLButtonElement | null = null;
   private statusEl: HTMLElement | null = null;
+  private confirmBox: HTMLElement | null = null;
 
   override onOpen() {
     this.closed = false;
@@ -481,6 +497,7 @@ export class RestoreArchiveModal extends Modal {
 
     const confirmBox = el.createDiv({ cls: "rk-strip-confirm" });
     confirmBox.hide();
+    this.confirmBox = confirmBox;
 
     this.statusEl = el.createEl("p", { cls: "rk-strip-progress" });
     this.statusEl.hide();
@@ -518,12 +535,14 @@ export class RestoreArchiveModal extends Modal {
   }
 
   private async discardStale() {
+    if (this.running) return;
     const stale = new Set<ArchiveEntry>([...this.plan.changed, ...this.plan.missing, ...this.plan.ambiguous]);
-    this.archive.notes = this.archive.notes.filter((e) => !stale.has(e));
+    const kept = this.archive.notes.filter((e) => !stale.has(e));
     let ok = true;
-    if (this.archive.notes.length) {
-      ok = await writeArchive(this.app, this.archive);
+    if (kept.length) {
+      ok = await writeArchive(this.app, { ...this.archive, notes: kept });
       if (ok) {
+        this.archive.notes = kept;
         this.plan = { restore: this.plan.restore, changed: [], missing: [], ambiguous: [] };
         new Notice(t("已丢弃 {n} 条无法恢复的存档记录", { n: stale.size }));
         this.render();
@@ -535,6 +554,8 @@ export class RestoreArchiveModal extends Modal {
     const file = this.app.vault.getFileByPath(archivePath());
     if (file) await this.app.fileManager.trashFile(file).catch(() => (ok = false));
     if (ok) {
+      this.archive.notes = [];
+      this.plan = { restore: [], changed: [], missing: [], ambiguous: [] };
       const el = this.contentEl;
       el.empty();
       el.createEl("p", { text: t("已丢弃 {n} 条无法恢复的记录，署名存档已移至回收站。", { n: stale.size }) });
@@ -565,6 +586,7 @@ export class RestoreArchiveModal extends Modal {
 
   private async run(go: HTMLButtonElement) {
     this.running = true;
+    this.confirmBox?.hide();
     this.abort = new AbortController();
     const { signal } = this.abort;
     go.disabled = true;

@@ -9,6 +9,8 @@ let nextHintId = 0;
  * setting row; pressing Escape closes it.
  */
 export function hint(setting: Setting, text: string): Setting {
+  setting.nameEl.querySelectorAll(".rk-hint").forEach((el) => el.remove());
+  setting.infoEl.querySelectorAll(".rk-hint-body").forEach((el) => el.remove());
   const id = `rk-hint-${++nextHintId}`;
   const title = setting.nameEl.textContent?.trim() ?? "";
   const label = title ? t("查看「{name}」说明", { name: title }) : t("查看说明");

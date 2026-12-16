@@ -1,21 +1,26 @@
 import { EditorSelection, EditorState, type TransactionSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { describe, expect, it } from "vitest";
+import type { App, TFile } from "obsidian";
+import { describe, expect, it, vi } from "vitest";
 import { annotate } from "../src/cm6/annotate";
 import { colorCss, colorVars, familyStyle } from "../src/cm6/colors";
 import { parseField } from "../src/cm6/editor";
 import { familySlug, normalizeStyle, parseExtraPrefixRules, parseModelStyleRules } from "../src/cm6/resolve";
-import { isValidKey } from "../src/core";
-import { sanitizePickerKey } from "../src/obsidian/authors";
+import { emptyArchive, isValidKey, plainHash, serializeArchive, type Author } from "../src/core";
+import { AuthorPickerModal, sanitizePickerKey } from "../src/obsidian/authors";
 import { escapeBlockBody, pasteAsAI, shouldWrapAIBlock } from "../src/obsidian/commands";
 import { detectFontMetadata } from "../src/obsidian/fontimport";
 import { detectFontCollisions, previewSamples } from "../src/obsidian/handssettings";
 import { htmlDocumentMeta } from "../src/obsidian/pdf";
+import { RestoreArchiveModal, StripVaultModal } from "../src/obsidian/stripvault";
 import { owners } from "./helpers";
 
 function editorView(doc: string) {
-  const text = doc.replace("|", "");
-  const selection = EditorSelection.cursor(Math.max(0, doc.indexOf("|")));
+  const first = doc.indexOf("|");
+  const second = first >= 0 ? doc.indexOf("|", first + 1) : -1;
+  const text = doc.replaceAll("|", "");
+  const selection =
+    second >= 0 ? EditorSelection.range(first, second - 1) : EditorSelection.cursor(Math.max(0, first));
   const v = {
     state: EditorState.create({ doc: text, selection, extensions: [parseField, annotate({ enabled: () => true })] }),
     dispatch(...specs: TransactionSpec[]) {
@@ -105,6 +110,45 @@ describe("AI paste block wrapping and escaping", () => {
     const res = pasteAsAI(v, "a\n```\ncode\n```\nb");
     expect(res.failed).toBeGreaterThan(0);
   });
+
+  it("applies CommonMark backtick-info checks, 0-3 space && escaping, and skips $$ math blocks in escapeBlockBody", () => {
+    // Backtick fence with backtick in info string is NOT a code fence -> following && IS escaped
+    expect(escapeBlockBody("```foo`\n&&\n```")).toBe("```foo`\n\\&&\n```");
+    expect(shouldWrapAIBlock("```foo`")).toBe(false);
+    // Valid tilde fence allows ~ in info string -> inside is NOT escaped
+    expect(escapeBlockBody("~~~foo~\n&&\n@@\n~~~")).toBe("~~~foo~\n&&\n@@\n~~~");
+    // 0-3 leading spaces before && (followed by space or EOL) are escaped; 4+ spaces or &&& are not
+    expect(escapeBlockBody("   && sig\n    &&\n&&&\n&&inline&&")).toBe("   \\&& sig\n    &&\n&&&\n&&inline&&");
+    // Multi-line $$ ... $$ math blocks skip escaping; prose after closing $$ is escaped again
+    expect(escapeBlockBody("$$\n&& a = 1\n@@\n$$\n&&")).toBe("$$\n&& a = 1\n@@\n$$\n\\&&");
+  });
+
+  it("refuses block wrapping when selection spans non-prose lines or lands inside an inline span", () => {
+    // Multi-line selection crossing into a blockquote must not wrap in an AI block
+    const vQuote = editorView("human |line\n> quoted |line");
+    pasteAsAI(vQuote, "line 1\nline 2", "Claude");
+    expect(vQuote.state.doc.toString()).not.toContain("&& Claude");
+
+    // Multi-line selection crossing into a comment must not wrap in an AI block
+    const vComment = editorView("human |line\n%%\ncomment |line\n%%");
+    pasteAsAI(vComment, "line 1\nline 2", "Claude");
+    expect(vComment.state.doc.toString()).not.toContain("&& Claude");
+
+    // Cursor inside an existing inline AI span must not wrap in an AI block
+    const vInsideSpan = editorView("prefix &&exi|sting&& suffix");
+    pasteAsAI(vInsideSpan, "line 1\nline 2", "Claude");
+    expect(vInsideSpan.state.doc.toString()).not.toContain("&& Claude");
+
+    // Selection whose end falls inside an existing inline span must not wrap in an AI block
+    const vEndInSpan = editorView("prefix |mid &&exi|sting&& suffix");
+    pasteAsAI(vEndInSpan, "line 1\nline 2", "Claude");
+    expect(vEndInSpan.state.doc.toString()).not.toContain("&& Claude");
+
+    // Multi-line selection wholly in human prose DOES wrap in an AI block
+    const vHuman = editorView("first |line\nsecond |line");
+    pasteAsAI(vHuman, "line 1\nline 2", "Claude");
+    expect(vHuman.state.doc.toString()).toContain("&& Claude\n\nline 1\nline 2\n\n&&");
+  });
 });
 
 describe("author key validation and picker sanitization", () => {
@@ -125,6 +169,198 @@ describe("author key validation and picker sanitization", () => {
     expect(sanitizePickerKey("anthropic/claude")).toBe("anthropic/claude");
     expect(sanitizePickerKey("文心")).toBe("文心");
     expect(sanitizePickerKey("  [@]  ")).toBeNull();
+  });
+
+  it("checks duplicate sanitized keys against all authors, not just filtered matches", () => {
+    const authors: Author[] = [{ key: "john-doe", name: "John", kind: "human" }];
+    const modal = new AuthorPickerModal({} as App, { authors: () => authors }, () => {});
+    // Query "John Doe" does not match "john-doe" or "John" via substring search,
+    // so filtered `found` is empty — yet sanitized key "john-doe" already exists in `all`.
+    expect(modal.getSuggestions("John Doe")).toEqual([]);
+    // A genuinely new sanitized key is appended
+    expect(modal.getSuggestions("Jane Smith")).toEqual([{ key: "jane-smith", kind: "human" }]);
+  });
+});
+
+describe("stripvault empty archive cleanup and discardStale guards", () => {
+  function fakeEl() {
+    const el: Record<string, unknown> = {
+      disabled: false,
+      empty() {},
+      show() {},
+      hide() {},
+      setText() {},
+      addEventListener() {},
+      createDiv() {
+        return fakeEl();
+      },
+      createEl() {
+        return fakeEl();
+      },
+    };
+    return el;
+  }
+
+  it("aborts StripVaultModal.run() before writeArchive when cancelled during readArchive", async () => {
+    let resolveRead!: (v: string) => void;
+    const archiveFile = { path: "rakkan-authorship.json" } as TFile;
+    const create = vi.fn(async () => archiveFile);
+    const modify = vi.fn(async () => {});
+    const process = vi.fn(async () => {});
+    const app = {
+      vault: {
+        getFileByPath: () => archiveFile,
+        read: () => new Promise<string>((r) => (resolveRead = r)),
+        create,
+        modify,
+        process,
+      },
+      fileManager: { trashFile: vi.fn(async () => {}) },
+    } as unknown as App;
+
+    const modal = new StripVaultModal(app, () => undefined) as unknown as {
+      contentEl: unknown;
+      abort: AbortController | null;
+      run: (items: unknown[], go: unknown) => Promise<void>;
+      renderSummary: (opts: unknown) => void;
+    };
+    modal.contentEl = fakeEl();
+    const summarySpy = vi.fn();
+    modal.renderSummary = summarySpy;
+
+    const runPromise = modal.run(
+      [{ file: { path: "a.md" }, text: "&&ai&&", note: { sha256: "h1", edits: [], plain: "ai" } }],
+      fakeEl(),
+    );
+    modal.abort?.abort();
+    resolveRead(serializeArchive(emptyArchive()));
+    await runPromise;
+
+    expect(create).not.toHaveBeenCalled();
+    expect(modify).not.toHaveBeenCalled();
+    expect(process).not.toHaveBeenCalled();
+    expect(summarySpy).toHaveBeenCalledWith({
+      done: 0,
+      skipped: [],
+      stopped: ["a.md"],
+      archiveUpdated: true,
+    });
+  });
+
+  it("trashes empty rakkan-authorship.json instead of writing an empty archive when no files were stripped", async () => {
+    let disk: string | null = null;
+    const archiveFile = { path: "rakkan-authorship.json" } as TFile;
+    const create = vi.fn(async (_p: string, data: string) => {
+      disk = data;
+      return archiveFile;
+    });
+    const modify = vi.fn(async (_f: TFile, data: string) => {
+      disk = data;
+    });
+    const trashFile = vi.fn(async () => {
+      disk = null;
+    });
+    const app = {
+      vault: {
+        getFileByPath: (p: string) => (p === "rakkan-authorship.json" && disk !== null ? archiveFile : null),
+        read: vi.fn(async () => disk ?? ""),
+        create,
+        modify,
+        // Return different text so the note is skipped as modified-since-scan
+        process: vi.fn(async (_f: TFile, fn: (t: string) => string) => fn("changed text")),
+      },
+      fileManager: { trashFile },
+    } as unknown as App;
+
+    const modal = new StripVaultModal(app, () => undefined) as unknown as {
+      contentEl: unknown;
+      run: (items: unknown[], go: unknown) => Promise<void>;
+      renderSummary: (opts: unknown) => void;
+    };
+    modal.contentEl = fakeEl();
+    const summarySpy = vi.fn();
+    modal.renderSummary = summarySpy;
+
+    await modal.run(
+      [{ file: { path: "a.md" }, text: "&&ai&&", note: { sha256: plainHash("ai"), edits: [], plain: "ai" } }],
+      fakeEl(),
+    );
+
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(modify).not.toHaveBeenCalled();
+    expect(trashFile).toHaveBeenCalledWith(archiveFile);
+    expect(summarySpy).toHaveBeenCalledWith({
+      done: 0,
+      skipped: ["a.md"],
+      stopped: [],
+      archiveUpdated: true,
+    });
+  });
+
+  it("guards RestoreArchiveModal.discardStale() while running and avoids mutating archive.notes on write/trash failure", async () => {
+    const keepEntry = { path: "keep.md", sha256: plainHash("keep"), edits: [] };
+    const staleEntry = { path: "stale.md", sha256: plainHash("stale"), edits: [] };
+    const archiveFile = { path: "rakkan-authorship.json" } as TFile;
+    let disk = "";
+    const modify = vi.fn<(_f: TFile, data: string) => Promise<void>>(async () => {
+      throw new Error("disk full");
+    });
+    const trashFile = vi.fn(async () => {
+      throw new Error("permission denied");
+    });
+    const app = {
+      vault: {
+        getFileByPath: () => archiveFile,
+        read: vi.fn(async () => disk),
+        modify,
+        create: vi.fn(async (_p: string, data: string) => {
+          disk = data;
+          return archiveFile;
+        }),
+      },
+      fileManager: { trashFile },
+    } as unknown as App;
+
+    const modal = new RestoreArchiveModal(app) as unknown as {
+      contentEl: unknown;
+      running: boolean;
+      archive: ReturnType<typeof emptyArchive>;
+      plan: { restore: unknown[]; changed: unknown[]; missing: unknown[]; ambiguous: unknown[] };
+      discardStale: () => Promise<void>;
+      render: () => void;
+    };
+    modal.contentEl = fakeEl();
+    modal.render = vi.fn();
+    modal.archive = { ...emptyArchive(), notes: [keepEntry, staleEntry] };
+    modal.plan = { restore: [{ entry: keepEntry, path: "keep.md" }], changed: [staleEntry], missing: [], ambiguous: [] };
+
+    // 1. Guard when running === true
+    modal.running = true;
+    await modal.discardStale();
+    expect(modify).not.toHaveBeenCalled();
+    expect(modal.archive.notes).toEqual([keepEntry, staleEntry]);
+
+    // 2. writeArchive failure does NOT mutate archive.notes
+    modal.running = false;
+    await modal.discardStale();
+    expect(modify).toHaveBeenCalledTimes(1);
+    expect(modal.archive.notes).toEqual([keepEntry, staleEntry]);
+
+    // 3. trashFile failure does NOT mutate archive.notes
+    modal.archive = { ...emptyArchive(), notes: [staleEntry] };
+    modal.plan = { restore: [], changed: [staleEntry], missing: [], ambiguous: [] };
+    await modal.discardStale();
+    expect(trashFile).toHaveBeenCalledTimes(1);
+    expect(modal.archive.notes).toEqual([staleEntry]);
+
+    // 4. Successful writeArchive updates archive.notes to kept entries
+    modify.mockImplementationOnce(async (_f: TFile, data: string) => {
+      disk = data;
+    });
+    modal.archive = { ...emptyArchive(), notes: [keepEntry, staleEntry] };
+    modal.plan = { restore: [{ entry: keepEntry, path: "keep.md" }], changed: [staleEntry], missing: [], ambiguous: [] };
+    await modal.discardStale();
+    expect(modal.archive.notes).toEqual([keepEntry]);
   });
 });
 

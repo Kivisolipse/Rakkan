@@ -95,10 +95,11 @@ export class AuthorPickerModal extends SuggestModal<Author> {
 
   getSuggestions(query: string): Author[] {
     const q = query.trim().toLowerCase().replace(/^@+/, "");
-    const found = this.source.authors().filter((a) => matches(a, q));
+    const all = this.source.authors();
+    const found = all.filter((a) => matches(a, q));
     if (!q && this.noneLabel) found.unshift({ key: "", name: this.noneLabel, kind: "ai" });
     const sanitized = sanitizePickerKey(query);
-    if (sanitized && !found.some((a) => a.key.toLowerCase() === sanitized.toLowerCase())) {
+    if (sanitized && !all.some((a) => a.key.toLowerCase() === sanitized.toLowerCase())) {
       found.push({ key: sanitized, kind: "human" });
     }
     return found;

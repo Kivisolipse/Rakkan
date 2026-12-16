@@ -81,12 +81,29 @@ export function effectiveFamilyStyle(s: RakkanSettings, f: FamilyEntry): StyleNa
 export class ModelFamiliesModal extends Modal {
   private query = "";
   private listEl!: HTMLElement;
+  private saveTimer: number | undefined;
 
   constructor(
     app: App,
     private host: ModelFamiliesHost,
   ) {
     super(app);
+  }
+
+  private scheduleSave() {
+    window.clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => {
+      this.saveTimer = undefined;
+      void this.host.save();
+    }, 400);
+  }
+
+  private flushSave(): Promise<void> {
+    if (this.saveTimer !== undefined) {
+      window.clearTimeout(this.saveTimer);
+      this.saveTimer = undefined;
+    }
+    return this.host.save();
   }
 
   override onOpen() {
@@ -154,7 +171,7 @@ export class ModelFamiliesModal extends Modal {
       setTooltip(input, label);
       input.addEventListener("input", () => {
         s.colors[f.id] = { ...cur(), [which]: input.value };
-        void this.host.save();
+        this.scheduleSave();
       });
     };
 
@@ -172,7 +189,7 @@ export class ModelFamiliesModal extends Modal {
       select.addEventListener("change", () => {
         if (select.value) s.familyStyle[f.id] = select.value as StyleName;
         else delete s.familyStyle[f.id];
-        void this.host.save().then(() => this.renderList());
+        void this.flushSave().then(() => this.renderList());
       });
     }
 
@@ -181,7 +198,7 @@ export class ModelFamiliesModal extends Modal {
     setTooltip(reset, t("恢复默认颜色"));
     reset.addEventListener("click", () => {
       delete s.colors[f.id];
-      void this.host.save().then(() => this.renderList());
+      void this.flushSave().then(() => this.renderList());
     });
   }
 
@@ -211,6 +228,9 @@ export class ModelFamiliesModal extends Modal {
   }
 
   override onClose() {
+    if (this.saveTimer !== undefined) {
+      void this.flushSave();
+    }
     this.contentEl.empty();
     this.host.onDone();
   }

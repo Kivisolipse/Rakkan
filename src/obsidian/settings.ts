@@ -248,6 +248,7 @@ export class RakkanSettingTab extends PluginSettingTab {
             t("按模型指定样式"),
             t("每行一项：模型 ID 或 @key = 样式（color、gradient、rainbow、underline、none）。"),
             (r) => {
+              r.infoEl.querySelectorAll(".rk-setting-errors").forEach((el) => el.remove());
               const errBox = r.infoEl.createDiv({ cls: "rk-setting-errors" });
               errBox.hide();
               r.addTextArea((ta) => {

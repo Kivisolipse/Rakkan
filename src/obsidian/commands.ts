@@ -160,8 +160,8 @@ export function fixBlankLines(view: EditorView): number {
   return changes.length;
 }
 
-const BLOCK_DELIM_RE = /^([ \t]*)(&&(?:\s|$))/;
-const FENCE_RE = /^[ \t]*(`{3,}|~{3,})/;
+const BLOCK_DELIM_RE = /^( {0,3})(&&(?=\s|$))/;
+const FENCE_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const MATH_BLOCK_RE = /^[ \t]*\$\$/;
 
 /** Escape `@@` islands and bare `&&` block lines inside pasted AI block content so the block cannot close early. */
@@ -169,19 +169,30 @@ export function escapeBlockBody(text: string): string {
   const lines = text.split("\n");
   let fenceChar = "";
   let fenceLen = 0;
+  let inMath = false;
   return lines
     .map((line) => {
-      const fm = FENCE_RE.exec(line);
       if (fenceChar) {
-        if (fm && fm[1][0] === fenceChar && fm[1].length >= fenceLen && line.trim() === fm[1]) {
+        const fm = FENCE_RE.exec(line);
+        if (fm && fm[1][0] === fenceChar && fm[1].length >= fenceLen && BLANK.test(fm[2])) {
           fenceChar = "";
           fenceLen = 0;
         }
         return line;
       }
-      if (fm) {
+      if (inMath) {
+        if (line.includes("$$")) inMath = false;
+        return line;
+      }
+      const fm = FENCE_RE.exec(line);
+      if (fm && !(fm[1][0] === "`" && fm[2].includes("`"))) {
         fenceChar = fm[1][0];
         fenceLen = fm[1].length;
+        return line;
+      }
+      const rest = line.trimStart();
+      if (rest.startsWith("$$") && rest.indexOf("$$", 2) < 0) {
+        inMath = true;
         return line;
       }
       const escapedAt = escapeIslands(line);
@@ -193,7 +204,9 @@ export function escapeBlockBody(text: string): string {
 /** Whether pasted text should be wrapped in a signed `&& signature` block instead of inline `&&…&&` spans. */
 export function shouldWrapAIBlock(plain: string): boolean {
   if (plain.includes("\n")) return true;
-  return FENCE_RE.test(plain) || MATH_BLOCK_RE.test(plain);
+  const fm = FENCE_RE.exec(plain);
+  if (fm && !(fm[1][0] === "`" && fm[2].includes("`"))) return true;
+  return MATH_BLOCK_RE.test(plain);
 }
 
 export function pasteAsAI(view: EditorView, text: string, signature?: string, key?: string): { failed: number } {
@@ -206,8 +219,14 @@ export function pasteAsAI(view: EditorView, text: string, signature?: string, ke
     const r = state.field(parseField);
     const first = doc.lineAt(sel.from);
     const last = doc.lineAt(sel.to);
-    const ctx = r.lineContexts[first.number - 1];
-    const inHumanProse = ctx?.mode === "prose" && ctx.pair === "human" && ctx.prefix === 0;
+    const insideSpan = r.spans.some((s) => (s.from < sel.from && sel.from < s.to) || (s.from < sel.to && sel.to < s.to));
+    let inHumanProse = !insideSpan;
+    for (let lineNo = first.number; inHumanProse && lineNo <= last.number; lineNo++) {
+      const c = r.lineContexts[lineNo - 1];
+      if (!c || c.inComment || c.mode !== "prose" || c.pair !== "human" || c.prefix !== 0) {
+        inHumanProse = false;
+      }
+    }
     if (inHumanProse) {
       const beforeOnLine = first.text.slice(0, sel.from - first.from);
       const afterOnLine = last.text.slice(sel.to - last.from);
