@@ -1,13 +1,14 @@
 import { DEFAULT_PDF, type PdfOptions } from "./pdf";
 import { App, getLanguage, normalizePath, PluginSettingTab, requireApiVersion, Setting } from "obsidian";
-import { BUILTIN_FAMILIES, type ExtraPrefix } from "../core";
-import { STYLES, type StyleName, type StyleSettings } from "../cm6/resolve";
+import { BUILTIN_FAMILIES } from "../core";
+import { parseModelStyleRules, STYLES, type StyleName, type StyleSettings } from "../cm6/resolve";
 import type RakkanPlugin from "../main";
-import { DEFAULT_COLORS, type ColorPair } from "../cm6/colors";
+import { type ColorPair } from "../cm6/colors";
 import { DEFAULT_HANDS, type HandsSettings } from "../cm6/hands";
 import { setLanguage, t, type Language } from "../i18n";
 import { hasOmnisearch } from "./omnisearch";
 import { HandsPanel } from "./handssettings";
+import { allFamilies, customizedFamilyCount, ModelFamiliesModal, renderRuleErrors } from "./modelfamiliesmodal";
 import { destructive, row, showValue, type Group, type Row } from "./settingrow";
 
 
@@ -81,17 +82,6 @@ const styleLabels = (): Record<StyleName, string> => ({
   none: t("关闭"),
 });
 
-function parseLines(text: string): Array<[string, string]> {
-  return text
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .map((l) => {
-      const i = l.indexOf("=");
-      return i < 0 ? ([l, ""] as [string, string]) : ([l.slice(0, i).trim(), l.slice(i + 1).trim()] as [string, string]);
-    });
-}
-
 const REPO_URL = "https://github.com/Kivisolipse/Rakkan";
 
 export class RakkanSettingTab extends PluginSettingTab {
@@ -151,12 +141,13 @@ export class RakkanSettingTab extends PluginSettingTab {
       await this.plugin.saveSettings();
     };
     const styleOptions = Object.fromEntries(STYLES.map((k) => [k, styleLabels()[k]]));
-    const families = [
-      ...BUILTIN_FAMILIES,
-      ...s.extraPrefixes.map((e) => ({ id: e.family, label: e.label ?? e.family })),
-      { id: "generic", label: t("其他 AI") },
-      { id: "quote", label: t("引用") },
-    ].filter((f, i, all) => all.findIndex((g) => g.id === f.id) === i);
+    const familiesSummary = () => {
+      const total = allFamilies(s).length;
+      const custom = customizedFamilyCount(s);
+      return custom
+        ? t("{total} 个模型家族（已自定义 {custom} 个）", { total, custom })
+        : t("{total} 个模型家族", { total });
+    };
     const authors = () => t("{n} 位作者", { n: Object.keys(this.plugin.authors).length });
 
     return [
@@ -253,6 +244,30 @@ export class RakkanSettingTab extends PluginSettingTab {
                 }),
             ),
           ),
+          row(
+            t("按模型指定样式"),
+            t("每行一项：模型 ID 或 @key = 样式（color、gradient、rainbow、underline、none）。"),
+            (r) => {
+              const errBox = r.infoEl.createDiv({ cls: "rk-setting-errors" });
+              errBox.hide();
+              r.addTextArea((ta) => {
+                ta.setPlaceholder("claude-opus-5-5 = rainbow\n@gpt = underline")
+                  .setValue(
+                    Object.entries(s.modelStyle)
+                      .map(([k, v]) => `${k} = ${v}`)
+                      .join("\n"),
+                  )
+                  .onChange(async (v) => {
+                    const { rules, errors } = parseModelStyleRules(v);
+                    s.modelStyle = rules;
+                    renderRuleErrors(errBox, errors);
+                    await save();
+                  });
+                ta.inputEl.rows = 4;
+              });
+            },
+            { inline: true },
+          ),
         ],
       },
 
@@ -261,54 +276,28 @@ export class RakkanSettingTab extends PluginSettingTab {
       {
         type: "group",
         heading: t("模型家族"),
-        items: families.map((f): Row => {
-          const ownStyle = f.id !== "quote" && f.id !== "generic";
-          return {
-            name: f.label,
-            desc: t("前两项：浅色主题渐变起止色；后两项：深色主题渐变起止色") + (ownStyle ? t("；最右：该家族的样式") : ""),
+        items: [
+          {
+            name: familiesSummary(),
+            desc: t("为各模型家族设置浅色与深色主题颜色、单独样式与自定义家族前缀。"),
             render: (r) => {
-              const d = DEFAULT_COLORS[f.id] ?? DEFAULT_COLORS.generic;
-              // A colour saved before there was a second one keeps its first as the second: one colour, as it was.
-              const cur = (): Required<ColorPair> => {
-                const own = s.colors[f.id];
-                return own ? { light2: own.light, dark2: own.dark, ...own } : { ...d };
-              };
-              const picker = (which: keyof ColorPair) =>
-                r.addColorPicker((c) => {
-                  c.setValue(cur()[which]).onChange(async (v) => {
-                    s.colors[f.id] = { ...cur(), [which]: v };
-                    await save();
-                  });
-                });
-              picker("light");
-              picker("light2");
-              picker("dark");
-              picker("dark2");
-              if (ownStyle) {
-                r.addDropdown((dd) =>
-                  dd
-                    .addOptions({ "": t("跟随默认"), ...styleOptions })
-                    .setValue(s.familyStyle[f.id] ?? "")
-                    .onChange(async (v) => {
-                      if (v) s.familyStyle[f.id] = v as StyleName;
-                      else delete s.familyStyle[f.id];
-                      await save();
+              r.setName(familiesSummary())
+                .setDesc(t("为各模型家族设置浅色与深色主题颜色、单独样式与自定义家族前缀。"))
+                .addButton((btn) =>
+                  btn
+                    .setButtonText(t("管理"))
+                    .setCta()
+                    .onClick(() => {
+                      new ModelFamiliesModal(this.app, {
+                        settings: () => this.plugin.settings,
+                        save,
+                        onDone: () => this.refresh(),
+                      }).open();
                     }),
                 );
-              }
-              r.addExtraButton((b) =>
-                b
-                  .setIcon("rotate-ccw")
-                  .setTooltip(t("恢复默认颜色"))
-                  .onClick(async () => {
-                    delete s.colors[f.id];
-                    await save();
-                    this.refresh();
-                  }),
-              );
             },
-          };
-        }),
+          },
+        ],
       },
 
       {
@@ -352,39 +341,6 @@ export class RakkanSettingTab extends PluginSettingTab {
                   await save();
                 }),
             ),
-          ),
-          row(t("按模型指定样式"), t("每行一项：模型 ID 或 @key = 样式（color、gradient、rainbow、underline、none）。"), (r) =>
-            r.addTextArea((t) => {
-              t.setPlaceholder("claude-opus-5-5 = rainbow\n@gpt = underline")
-                .setValue(
-                  Object.entries(s.modelStyle)
-                    .map(([k, v]) => `${k} = ${v}`)
-                    .join("\n"),
-                )
-                .onChange(async (v) => {
-                  s.modelStyle = {};
-                  for (const [k, style] of parseLines(v)) {
-                    if ((STYLES as readonly string[]).includes(style)) s.modelStyle[k] = style as StyleName;
-                  }
-                  await save();
-                });
-              t.inputEl.rows = 4;
-            }),
-          ),
-          row(t("自定义家族前缀"), t("每行一项：模型 ID 前缀 = 家族名，例如 ernie = ERNIE。"), (r) =>
-            r.addTextArea((t) => {
-              t.setPlaceholder("ernie = ERNIE")
-                .setValue(s.extraPrefixes.map((e) => `${e.prefix} = ${e.label ?? e.family}`).join("\n"))
-                .onChange(async (v) => {
-                  s.extraPrefixes = parseLines(v)
-                    .filter(([p, l]) => p && l)
-                    .map(([prefix, label]): ExtraPrefix => ({ prefix, family: label.toLowerCase().replace(/[^a-z0-9]+/g, "-"), label }));
-                  await save();
-                });
-              t.inputEl.rows = 3;
-              // Families added here get their colour rows once the box loses focus.
-              t.inputEl.addEventListener("change", () => this.refresh());
-            }),
           ),
         ],
       },
@@ -450,20 +406,24 @@ export class RakkanSettingTab extends PluginSettingTab {
         type: "group",
         heading: t("署名簿"),
         items: [
-          row(t("署名簿位置"), t("库中的一篇笔记，每行一位作者：- @key: 名字 (标识) · 种类 · #颜色。种类为 人、AI 或 来源，颜色可省略。修改后自动重新读取。"), (r) =>
-            r
-              .addText((t) =>
-                t.setValue(s.bookPath).onChange(async (v) => {
-                  s.bookPath = normalizePath(v.trim() || DEFAULT_SETTINGS.bookPath);
-                  await save();
-                  await this.plugin.reloadBook();
-                }),
-              )
-              .addButton((b) =>
-                b.setButtonText(t("新建")).onClick(async () => {
-                  await this.plugin.createBookNote();
-                }),
-              ),
+          row(
+            t("署名簿位置"),
+            t("库中的一篇笔记，每行一位作者：- @key: 名字 (标识) · 种类 · #颜色。种类为 人、AI 或 来源，颜色可省略。修改后自动重新读取。"),
+            (r) =>
+              r
+                .addText((t) =>
+                  t.setValue(s.bookPath).onChange(async (v) => {
+                    s.bookPath = normalizePath(v.trim() || DEFAULT_SETTINGS.bookPath);
+                    await save();
+                    await this.plugin.reloadBook();
+                  }),
+                )
+                .addButton((b) =>
+                  b.setButtonText(t("新建")).onClick(async () => {
+                    await this.plugin.createBookNote();
+                  }),
+                ),
+            { inline: true },
           ),
           row(t("默认署名"), t("「标记为 AI 生成」将整段转为 AI 块时使用的署名，例如 Claude (claude-opus-5-5)。"), (r) =>
             r.addText((t) =>
@@ -484,11 +444,13 @@ export class RakkanSettingTab extends PluginSettingTab {
             t("从整个库中移除标记"),
             t("将库中的笔记改写为不含 Rakkan 语法的 Markdown，供停用插件前使用。标记位置另存于库根目录的 rakkan-authorship.json，之后可以恢复；移除后修改过的笔记无法恢复。仅卸载插件不会修改任何笔记。"),
             (r) => r.addButton((b) => destructive(b.setButtonText(t("移除全部标记…"))).onClick(() => this.plugin.openStripVault())),
+            { inline: true },
           ),
           row(
             t("从署名存档恢复标记"),
             t("按库根目录的 rakkan-authorship.json，为移除后未经修改的笔记恢复原有标记。"),
             (r) => r.addButton((b) => b.setButtonText(t("恢复…")).onClick(() => this.plugin.openRestoreArchive())),
+            { inline: true },
           ),
         ],
       },

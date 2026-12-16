@@ -42,8 +42,8 @@ export interface ColorSettings {
 /** Strict hex colour pattern (`#rgb` or `#rrggbb`). */
 export const COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 
-/** Safe CSS identifier pattern for family IDs. */
-export const SAFE_FAMILY_RE = /^[a-z0-9-]+$/i;
+/** Safe CSS identifier pattern for family IDs (ASCII or Unicode letters/digits and hyphens). */
+export const SAFE_FAMILY_RE = /^[\p{L}\p{N}-]+$/u;
 
 /** Return a trimmed valid hex colour, or null if invalid. */
 export function validColor(v: unknown): string | null {

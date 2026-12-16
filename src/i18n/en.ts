@@ -4,6 +4,8 @@
 export const en: Record<string, string> = {
   // commands
   "导出为 PDF（Rakkan）…": "Export as PDF (Rakkan)…",
+  "导出为 HTML（Rakkan）…": "Export as HTML (Rakkan)…",
+  "导出为 HTML…": "Export as HTML…",
   "标记为 AI 生成": "Mark as AI-generated",
   "标记为原创": "Mark as human-written",
   "移除标记（选区或整篇）": "Remove markers (selection or whole note)",
@@ -57,6 +59,9 @@ export const en: Record<string, string> = {
   "不标注模型": "Don't name a model",
   "请先新建署名簿": "Create the author book first",
   "{n} 行含引用或代码，未作改动": "{n} lines contain quotes or code and were left unchanged",
+  "{n} 行含引用或代码，未能标记为 AI": "{n} lines contain quotes or code and could not be marked as AI",
+  "无效的作者 key，未粘贴引用": "Invalid author key; quote was not pasted",
+  "无效的作者 key，未标记改动": "Invalid author key; changes were not marked",
   "{n} 处改动含引用或代码，无法标记，已保留原文": "{n} changes hold quotes or code and can't be marked, so the original was kept there",
   "{n} 个任务的勾选状态被改动，勾选者不会记录": "{n} tasks were ticked or unticked; who ticked them isn't recorded",
   "{n} 行的改动在其他模型署名的 AI 块里，算作该模型所写": "{n} changed lines are in an AI block another model signed, so the changes count as that model's",
@@ -92,6 +97,11 @@ export const en: Record<string, string> = {
   // pdf
   "导出为 PDF": "Export as PDF",
   "把「{name}」导出为 PDF。": "Export “{name}” as PDF.",
+  "导出为 HTML": "Export as HTML",
+  "把「{name}」保存为 HTML 文件，之后可在浏览器中打开并打印为 PDF。": "Save “{name}” as an HTML file that you can open in a browser and print to PDF.",
+  "导出 HTML": "Export HTML",
+  "正在准备 HTML…": "Preparing HTML…",
+  "导出 HTML 失败，请重试或检查库存储权限与空间。": "HTML export failed. Please try again or check your vault's storage permissions and free space.",
   "内容": "Content",
   "带颜色：AI 文字按模型着色，不显示标记。纯文字：无颜色，无标记。": "In colour: AI text is coloured by model and markers are hidden. Plain text: no colour and no markers.",
   "带颜色": "In colour",
@@ -124,7 +134,6 @@ export const en: Record<string, string> = {
   "无法打开预览窗口": "Couldn't open the preview window",
   "正在准备预览…": "Preparing the preview…",
   "预览失败，详见开发者工具控制台": "Preview failed; see the developer console for details",
-  "导出失败，详见开发者工具控制台": "Export failed; see the developer console for details",
   "正在为彩虹字着色… {done} / {all}": "Colouring rainbow text… {done} / {all}",
   "PDF 已保存：{path}": "PDF saved: {path}",
   "{name} · 预览 · 约 {pages} 页（红线标出每页结束的位置）": "{name} · Preview · about {pages} pages (red lines mark where each page ends)",
@@ -149,10 +158,13 @@ export const en: Record<string, string> = {
   "引用 {name} {n} 字": "Quote {name} {n} chars",
   "{n} 处提醒（点击查看）": "{n} warnings; click to view",
   "落款提醒": "Rakkan warnings",
+  "署名概览与提醒": "Authorship overview and warnings",
+  "当前没有打开的 Markdown 笔记": "No Markdown note is currently open",
+  "署名统计": "Authorship breakdown",
+  "当前笔记暂无正文内容。": "This note has no body text yet.",
+  "当前没有打开的 Markdown 笔记。": "No Markdown note is currently open.",
   "没有提醒。": "Nothing to warn about.",
   "第 {n} 行": "Line {n}",
-  "仅在编辑模式下可跳转": "Switch to editing mode to jump there",
-  "仅在编辑模式下可修复": "Switch to editing mode to fix this",
   "改成 \\$": "Change to \\$",
   "该代码块已启用 {mark} 标记，复制时自动移除": "This code block uses the {mark} marker; it is removed when you copy",
 
@@ -189,6 +201,9 @@ export const en: Record<string, string> = {
   "修改 key（暂不添加）": "Change the key (don't add yet)",
   "使用 {key}": "Use {key}",
   "没有匹配的作者": "No matching authors",
+  "尚未创建署名簿。新建署名簿或直接添加第一位作者时会自动创建。":
+    "No author book exists yet. Create one now, or add your first author to create it automatically.",
+  "署名簿中还没有作者，可在上方添加。": "No authors in the author book yet. Add one above.",
   "删除": "Delete",
   "再次点击以删除": "Click again to delete",
 
@@ -219,12 +234,30 @@ export const en: Record<string, string> = {
   "优先于下方所有按家族、按模型的设置。": "Takes priority over every per-family and per-model setting below.",
   "不使用": "Not used",
   "模型家族": "Model families",
+  "{total} 个模型家族（已自定义 {custom} 个）": "{total} model families ({custom} customised)",
+  "{total} 个模型家族": "{total} model families",
+  "为各模型家族设置浅色与深色主题颜色、单独样式与自定义家族前缀。":
+    "Configure light and dark theme colours, per-family styles and custom family prefixes.",
+  "为各模型家族设置浅色与深色主题颜色及单独样式。仅当该家族生效样式为「渐变字」时显示渐变终止色。":
+    "Set light and dark theme colours and a per-family style. Gradient end colours appear only when the family's effective style is Gradient text.",
+  "搜索模型家族": "Search model families",
+  "没有匹配的模型家族": "No matching model families",
+  "浅色": "Light",
+  "浅色渐变终": "Light end",
+  "深色": "Dark",
+  "深色渐变终": "Dark end",
+  "第 {line} 行：缺少「=」分隔符": "Line {line}: missing “=” separator",
+  "第 {line} 行：等号左侧不能为空": "Line {line}: left side of “=” cannot be empty",
+  "第 {line} 行：未知样式「{token}」（可用：color / colour、gradient、rainbow、underline、none）":
+    "Line {line}: unknown style “{token}” (use color / colour, gradient, rainbow, underline, or none)",
+  "第 {line} 行：家族名不能为空": "Line {line}: family name cannot be empty",
+  "第 {line} 行：前缀「{token}」重复": "Line {line}: duplicate prefix “{token}”",
+  "查看「{name}」说明": "Show explanation for {name}",
+  "查看说明": "Show explanation",
   "其他 AI": "Other AI",
   "引用": "Quotes",
   "跟随默认": "Follow default",
   "恢复默认颜色": "Reset colours",
-  "前两项：浅色主题渐变起止色；后两项：深色主题渐变起止色": "First two: gradient start and end colours, light theme; last two: dark theme",
-  "；最右：该家族的样式": "; further right: this family's style",
   "作者": "Authors",
   "恢复自动颜色": "Reset to automatic colour",
   "颜色": "Colour",
@@ -270,7 +303,14 @@ export const en: Record<string, string> = {
   "源代码与问题反馈": "Source code and issues",
   "如果 Rakkan 对你有用，欢迎在 GitHub 上点个 Star。": "If Rakkan is useful to you, a star on GitHub is welcome.",
   "正在扫描库中的笔记…": "Scanning the notes in the vault…",
+  "正在扫描库中的笔记… {i} / {n}": "Scanning the notes in the vault… {i} / {n}",
+  "正在停止…": "Stopping…",
+  "正在等待当前文件写入完成后停止…": "Waiting for the current file write to finish before stopping…",
+  "停止": "Stop",
   "库中没有含 Rakkan 标记的笔记。": "No note in the vault has Rakkan markers.",
+  "库中没有可自动移除标记的笔记，但有 {n} 篇笔记含有无法完整记录的标记，未被修改。":
+    "No notes in the vault can have their markers removed automatically, but {n} notes contain markers that cannot be recorded exactly and were left unchanged.",
+  "无法完整记录的笔记：{n} 篇": "Notes that cannot be recorded exactly: {n}",
   "移除后修改过的笔记，标记将永久丢失。": "The markers of a note changed after removal are lost permanently.",
   "以下 {n} 篇笔记含有 Rakkan 标记。勾选的笔记将被改写：删除全部 && 与 @@ 标记、AI 块的开合行和代码块上的声明，引用末尾的 [@key] 改为「— 名字」。其余 Markdown 不变。":
     "These {n} notes have Rakkan markers. The ones ticked will be rewritten: every && and @@ marker, every AI block fence and every code block declaration is removed, and the [@key] that ends a quote becomes “— name”. All other Markdown stays as it is.",
@@ -293,8 +333,12 @@ export const en: Record<string, string> = {
   "{path} 无法读取，未修改任何笔记。请先移走或修复该文件。": "{path} cannot be read; no note was changed. Move or repair that file first.",
   "署名存档写入失败，未修改任何笔记。": "The authorship archive could not be written; no note was changed.",
   "已移除 {n} 篇笔记中的标记，署名存档位于 {path}。": "Removed markers from {n} notes. The authorship archive is at {path}.",
-  "已移除 {n} 篇笔记中的标记，署名存档位于 {path}。{m} 篇未修改（扫描后被编辑或写入失败）：{paths}":
-    "Removed markers from {n} notes. The authorship archive is at {path}. {m} notes were not changed (edited after the scan, or could not be written): {paths}",
+  "已停止：已移除 {n} 篇笔记中的标记，其余 {m} 篇未处理。署名存档位于 {path}。":
+    "Stopped: removed markers from {n} notes; {m} remaining were not processed. The authorship archive is at {path}.",
+  "署名存档未能更新，其中可能仍含未修改的条目。":
+    "The authorship archive could not be updated and may still contain entries for unchanged notes.",
+  "未修改（扫描后被编辑或写入失败）：{n} 篇": "Unchanged (edited after scan or could not be written): {n}",
+  "已停止而未处理：{n} 篇": "Not processed after stopping: {n}",
   "正在读取署名存档…": "Reading the authorship archive…",
   "库根目录没有署名存档（{path}）。": "There is no authorship archive ({path}) at the root of the vault.",
   "{path} 无法读取：格式不符或已损坏。": "{path} cannot be read: it is not in the expected format, or it is damaged.",
@@ -305,6 +349,19 @@ export const en: Record<string, string> = {
   "未找到对应笔记：{n} 篇": "No matching note: {n}",
   "多篇笔记内容相同，无法确定对应关系：{n} 篇": "Several notes have the same content, so the match is unclear: {n}",
   "无法恢复的条目保留在存档中。": "Entries that cannot be restored stay in the archive.",
+  "丢弃无法恢复的条目": "Discard stale entries",
+  "确认丢弃这 {n} 条无法恢复的记录？存档清空后将移至回收站。":
+    "Discard these {n} entries that cannot be restored? The archive will be empty and moved to trash.",
+  "确认丢弃这 {n} 条无法恢复的记录？其余 {m} 条可恢复记录会保留在存档中。":
+    "Discard these {n} entries that cannot be restored? The other {m} restorable entries will remain in the archive.",
+  "确认丢弃": "Confirm discard",
+  "已丢弃 {n} 条无法恢复的存档记录": "Discarded {n} stale archive entries",
+  "署名存档未能更新，请重试": "Could not update the authorship archive; please try again",
+  "已丢弃 {n} 条无法恢复的记录，署名存档已移至回收站。":
+    "Discarded {n} stale entries; the authorship archive has been moved to trash.",
+  "署名存档未能删除，请手动移走": "Could not delete the authorship archive; please remove it manually",
+  "已停止，其余 {m} 篇未处理": "stopped; {m} remaining were not processed",
+  "恢复失败或文件已变化：{n} 篇": "Could not restore or file changed: {n}",
   "恢复 {n} 篇笔记的标记": "Restore markers to {n} notes",
   "已恢复 {n} 篇笔记的标记": "Restored markers to {n} notes",
   "{m} 篇仍保留在存档中": "{m} remain in the archive",
@@ -352,6 +409,7 @@ export const en: Record<string, string> = {
   "{name} 未安装": "{name} not installed",
   "{lang}：人写与 AI 显示为同一字体": "{lang}: human and AI text show in the same font",
   "{lang}：人写与引文显示为同一字体": "{lang}: human text and quotes show in the same font",
+  "{lang}：AI 与引文显示为同一字体": "{lang}: AI text and quotes show in the same font",
   "可换用其他字体，或添加库里的字体文件。": "Choose other fonts, or add font files in the vault.",
   "可换用其他字体，或为 AI 文字改用下划线样式、调高家族色比例。":
     "Choose another font, or use the underline style for AI text or a higher family colour share.",
@@ -359,8 +417,13 @@ export const en: Record<string, string> = {
   "每行一项：家族、模型 ID 或 @key = 字体栈。模型优先于家族；字体中没有的字符使用 AI 字体栈。":
     "One per line: family, model ID or @key = font stack. A model takes precedence over its family; characters the fonts lack use the AI stack.",
   "库里的字体文件": "Font files in the vault",
-  "从设备导入字体文件（.ttf、.otf、.woff、.woff2），或选用库中已有的文件。文件存入附件文件夹，随库同步，按字体自身的名称使用：内置字体栈列出的字体导入后即生效。iPhone 和 iPad 只能用这种方式使用系统以外的字体。":
-    "Import font files from the device (.ttf, .otf, .woff, .woff2), or use files already in the vault. The files go in the attachment folder, sync with the vault, and are used by the font's own name: a font the built-in stacks list takes effect once imported. On iPhone and iPad this is the only way to use fonts the system does not provide.",
+  "从设备导入字体文件（.ttf、.otf、.woff、.woff2），或选用库中已有的文件。文件存入附件文件夹，随库同步。.ttf/.otf/.woff 自动读取内部名称，.woff2 暂用文件名（可在下方改名）。iPhone 和 iPad 只能用这种方式使用系统以外的字体。":
+    "Import font files from the device (.ttf, .otf, .woff, .woff2), or use files already in the vault. The files go in the attachment folder and sync with the vault. Names are read automatically from .ttf/.otf/.woff files; .woff2 files use the filename until renamed below. On iPhone and iPad this is the only way to use fonts the system does not provide.",
+  "文件不存在": "File missing",
+  "未能从「{name}」读取字体名称，已暂用文件名「{family}」；可在下方字体列表中修改。":
+    "Could not read the internal font name from “{name}”; using the filename “{family}” for now. You can rename it in the font list below.",
+  "部分字体（如 .woff2）无法读取内部名称，已暂用文件名「{names}」；可在下方库字体列表中修改名称。":
+    "Some fonts (such as .woff2) do not expose an internal name; using filenames ({names}) for now. You can rename them in the vault font list below.",
   "从库中添加…": "Add from vault…",
   "导入…": "Import…",
   "导入字体文件…": "Import font files…",
@@ -406,6 +469,7 @@ export const en: Record<string, string> = {
     "Rakkan uses Hands by default: your words, AI text and quotes each in a typeface of their own, AI text and quotes underlined.",
   "人写、AI 与引文各用一种字体，AI 与引文加下划线。只改变显示，不改动文件。":
     "Your words, AI text and quotes each in a typeface of their own, AI text and quotes underlined. Only the display changes; no file is modified.",
+  "您原有的库样式未被改动。": "Your existing vault appearance has not been changed.",
   "现在": "Current",
   "字迹＋下划线": "Hands with underlines",
   "字迹＋下划线（当前）": "Hands with underlines (current)",

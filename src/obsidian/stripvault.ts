@@ -60,10 +60,23 @@ interface Item {
   box?: HTMLInputElement;
 }
 
+function collapsiblePaths(parent: HTMLElement, title: string, rows: string[], open = false) {
+  if (!rows.length) return;
+  const d = parent.createEl("details", { cls: "rk-strip-group" });
+  d.open = open;
+  d.createEl("summary", { text: title });
+  const list = d.createEl("ul", { cls: "rk-strip-list" });
+  for (const r of rows) list.createEl("li", { text: r });
+}
+
 export class StripVaultModal extends Modal {
   private items: Item[] = [];
-  private unsupported = 0;
+  private unsupported: string[] = [];
   private running = false;
+  private closed = false;
+  private abort: AbortController | null = null;
+  private cancelBtn: HTMLButtonElement | null = null;
+  private statusEl: HTMLElement | null = null;
 
   constructor(
     app: App,
@@ -73,33 +86,83 @@ export class StripVaultModal extends Modal {
   }
 
   override onOpen() {
+    this.closed = false;
     this.modalEl.addClass("rk-strip-modal");
     this.setTitle(t("从整个库中移除标记"));
-    this.contentEl.createEl("p", { text: t("正在扫描库中的笔记…") });
-    void this.scan().then(() => this.render());
+    this.scope.register([], "Escape", () => {
+      if (this.running) {
+        this.requestStop();
+        return false;
+      }
+      return undefined;
+    });
+    const status = this.contentEl.createEl("p", { cls: "rk-strip-progress", text: t("正在扫描库中的笔记…") });
+    this.abort = new AbortController();
+    void this.scan(status, this.abort.signal).then(() => {
+      if (!this.closed && !this.abort?.signal.aborted) this.render();
+    });
   }
 
-  private async scan() {
+  override close() {
+    if (this.running) {
+      this.requestStop();
+      return;
+    }
+    super.close();
+  }
+
+  private requestStop() {
+    if (!this.running) return;
+    this.abort?.abort();
+    if (this.cancelBtn) {
+      this.cancelBtn.disabled = true;
+      this.cancelBtn.setText(t("正在停止…"));
+    }
+    if (this.statusEl) {
+      this.statusEl.setText(t("正在等待当前文件写入完成后停止…"));
+    }
+  }
+
+  private async scan(status: HTMLElement, signal: AbortSignal) {
     const items: Item[] = [];
-    for (const file of this.app.vault.getMarkdownFiles()) {
+    const unsupported: string[] = [];
+    const files = this.app.vault.getMarkdownFiles();
+    for (let i = 0; i < files.length; i++) {
+      if (signal.aborted || this.closed) return;
+      if (i % 10 === 0 || i === files.length - 1) {
+        status.setText(t("正在扫描库中的笔记… {i} / {n}", { i: i + 1, n: files.length }));
+      }
+      const file = files[i];
       const text = await this.app.vault.cachedRead(file);
+      if (signal.aborted || this.closed) return;
       if (!mayHaveMarkers(text)) continue;
       try {
         const note = archiveNote(text, { nameOf: this.nameOf });
         if (note) items.push({ file, text, note });
       } catch {
         // Its markers could not be recorded exactly, so it is left alone.
-        this.unsupported++;
+        unsupported.push(file.path);
       }
     }
     this.items = items.sort((a, b) => a.file.path.localeCompare(b.file.path));
+    this.unsupported = unsupported.sort((a, b) => a.localeCompare(b));
   }
 
   private render() {
     const el = this.contentEl;
     el.empty();
     if (!this.items.length) {
-      el.createEl("p", { text: t("库中没有含 Rakkan 标记的笔记。") });
+      if (this.unsupported.length) {
+        el.createEl("p", {
+          cls: "rk-strip-warning",
+          text: t("库中没有可自动移除标记的笔记，但有 {n} 篇笔记含有无法完整记录的标记，未被修改。", { n: this.unsupported.length }),
+        });
+        collapsiblePaths(el, t("无法完整记录的笔记：{n} 篇", { n: this.unsupported.length }), this.unsupported, true);
+      } else {
+        el.createEl("p", { text: t("库中没有含 Rakkan 标记的笔记。") });
+      }
+      const buttons = el.createDiv({ cls: "modal-button-container" });
+      buttons.createEl("button", { text: t("关闭"), attr: { type: "button" } }).addEventListener("click", () => this.close());
       return;
     }
 
@@ -116,7 +179,10 @@ export class StripVaultModal extends Modal {
     });
 
     const refreshPicker = this.picker(el, () => update());
-    if (this.unsupported) el.createEl("p", { cls: "rk-strip-note", text: t("另有 {n} 篇笔记的标记无法完整记录，不会被修改。", { n: this.unsupported }) });
+    if (this.unsupported.length) {
+      el.createEl("p", { cls: "rk-strip-note", text: t("另有 {n} 篇笔记的标记无法完整记录，不会被修改。", { n: this.unsupported.length }) });
+      collapsiblePaths(el, t("无法完整记录的笔记：{n} 篇", { n: this.unsupported.length }), this.unsupported);
+    }
     el.createEl("p", { cls: "rk-strip-note", text: t("仅卸载插件不会修改任何笔记，标记将以原文保留，重新安装后即可恢复显示。") });
 
     const lost = checkbox(el, t("我确认：移除后修改过的笔记，署名信息无法恢复。"));
@@ -124,10 +190,14 @@ export class StripVaultModal extends Modal {
     const vault = this.app.vault.getName();
     el.createEl("p", { text: t("请输入库名称「{name}」以确认：", { name: vault }) });
     const input = el.createEl("input", { type: "text", cls: "rk-strip-input", attr: { spellcheck: "false", autocomplete: "off" } });
+    this.statusEl = el.createEl("p", { cls: "rk-strip-progress" });
+    this.statusEl.hide();
 
     const buttons = el.createDiv({ cls: "modal-button-container" });
-    const go = buttons.createEl("button", { cls: "mod-warning" });
-    buttons.createEl("button", { text: t("取消") }).addEventListener("click", () => this.close());
+    const go = buttons.createEl("button", { cls: "mod-warning", attr: { type: "button" } });
+    const cancel = buttons.createEl("button", { text: t("取消"), attr: { type: "button" } });
+    this.cancelBtn = cancel;
+    cancel.addEventListener("click", () => this.close());
 
     const chosen = () => this.items.filter((i) => i.box?.checked);
     const update = () => {
@@ -223,27 +293,60 @@ export class StripVaultModal extends Modal {
     return refresh;
   }
 
+  private renderSummary(opts: { error?: string; done: number; skipped: string[]; stopped: string[]; archiveUpdated: boolean }) {
+    const el = this.contentEl;
+    el.empty();
+    const box = el.createDiv({ cls: "rk-strip-summary" });
+    if (opts.error) {
+      box.createEl("p", { cls: "rk-strip-warning", text: opts.error });
+    } else if (opts.stopped.length) {
+      box.createEl("p", { text: t("已停止：已移除 {n} 篇笔记中的标记，其余 {m} 篇未处理。署名存档位于 {path}。", { n: opts.done, m: opts.stopped.length, path: archivePath() }) });
+    } else {
+      box.createEl("p", { text: t("已移除 {n} 篇笔记中的标记，署名存档位于 {path}。", { n: opts.done, path: archivePath() }) });
+    }
+    if (!opts.archiveUpdated) {
+      box.createEl("p", { cls: "rk-strip-warning", text: t("署名存档未能更新，其中可能仍含未修改的条目。") });
+    }
+    collapsiblePaths(box, t("未修改（扫描后被编辑或写入失败）：{n} 篇", { n: opts.skipped.length }), opts.skipped, true);
+    collapsiblePaths(box, t("已停止而未处理：{n} 篇", { n: opts.stopped.length }), opts.stopped);
+    const buttons = el.createDiv({ cls: "modal-button-container" });
+    buttons.createEl("button", { cls: "mod-cta", text: t("关闭"), attr: { type: "button" } }).addEventListener("click", () => this.close());
+  }
+
   private async run(items: Item[], go: HTMLButtonElement) {
     this.running = true;
+    this.abort = new AbortController();
+    const { signal } = this.abort;
     go.disabled = true;
-    const stop = (message: string) => {
-      this.close();
-      new Notice(message, 0);
+    if (this.cancelBtn) this.cancelBtn.setText(t("停止"));
+    this.statusEl?.show();
+
+    const finishError = (error: string) => {
+      this.running = false;
+      this.renderSummary({ error, done: 0, skipped: [], stopped: [], archiveUpdated: true });
     };
 
     // The archive first: no note loses its markers before they are on disk.
     const existing = await readArchive(this.app);
-    if (existing === "unreadable") return stop(t("{path} 无法读取，未修改任何笔记。请先移走或修复该文件。", { path: archivePath() }));
+    if (existing === "unreadable") return finishError(t("{path} 无法读取，未修改任何笔记。请先移走或修复该文件。", { path: archivePath() }));
     const archive = existing ?? emptyArchive();
     const entries = new Map<Item, ArchiveEntry>();
     for (const i of items) entries.set(i, { path: i.file.path, sha256: i.note.sha256, edits: i.note.edits });
     archive.notes.push(...entries.values());
-    if (!(await writeArchive(this.app, archive))) return stop(t("署名存档写入失败，未修改任何笔记。"));
+    if (!(await writeArchive(this.app, archive))) return finishError(t("署名存档写入失败，未修改任何笔记。"));
 
     let done = 0;
-    const left: Item[] = [];
-    for (const [n, item] of items.entries()) {
-      go.setText(t("正在处理 {i} / {n}…", { i: n + 1, n: items.length }));
+    const skipped: Item[] = [];
+    const stopped: Item[] = [];
+    for (let n = 0; n < items.length; n++) {
+      if (signal.aborted) {
+        stopped.push(...items.slice(n));
+        break;
+      }
+      const item = items[n];
+      const progressText = t("正在处理 {i} / {n}…", { i: n + 1, n: items.length });
+      go.setText(progressText);
+      this.statusEl?.setText(progressText);
       let changed = false;
       try {
         await this.app.vault.process(item.file, (text) => {
@@ -256,27 +359,28 @@ export class StripVaultModal extends Modal {
         changed = false;
       }
       if (changed) done++;
-      else left.push(item);
+      else skipped.push(item);
     }
 
-    if (left.length) {
-      const drop = new Set(left.map((i) => entries.get(i)));
+    const untouched = [...skipped, ...stopped];
+    let archiveUpdated = true;
+    if (untouched.length) {
+      const drop = new Set(untouched.map((i) => entries.get(i)));
       archive.notes = archive.notes.filter((e) => !drop.has(e));
-      await writeArchive(this.app, archive);
+      archiveUpdated = await writeArchive(this.app, archive);
     }
-    stop(
-      left.length
-        ? t("已移除 {n} 篇笔记中的标记，署名存档位于 {path}。{m} 篇未修改（扫描后被编辑或写入失败）：{paths}", {
-            n: done,
-            path: archivePath(),
-            m: left.length,
-            paths: left.map((i) => i.file.path).join(t("、")),
-          })
-        : t("已移除 {n} 篇笔记中的标记，署名存档位于 {path}。", { n: done, path: archivePath() }),
-    );
+    this.running = false;
+    this.renderSummary({
+      done,
+      skipped: skipped.map((i) => i.file.path),
+      stopped: stopped.map((i) => i.file.path),
+      archiveUpdated,
+    });
   }
 
   override onClose() {
+    this.closed = true;
+    this.abort?.abort();
     this.contentEl.empty();
   }
 }
@@ -285,38 +389,78 @@ export class RestoreArchiveModal extends Modal {
   private archive!: Archive;
   private plan!: RestorePlan;
   private running = false;
+  private closed = false;
+  private abort: AbortController | null = null;
+  private cancelBtn: HTMLButtonElement | null = null;
+  private statusEl: HTMLElement | null = null;
 
   override onOpen() {
+    this.closed = false;
     this.modalEl.addClass("rk-strip-modal");
     this.setTitle(t("从署名存档恢复标记"));
-    this.contentEl.createEl("p", { text: t("正在读取署名存档…") });
-    void this.load();
+    this.scope.register([], "Escape", () => {
+      if (this.running) {
+        this.requestStop();
+        return false;
+      }
+      return undefined;
+    });
+    const status = this.contentEl.createEl("p", { cls: "rk-strip-progress", text: t("正在读取署名存档…") });
+    this.abort = new AbortController();
+    void this.load(status, this.abort.signal);
   }
 
-  private async load() {
+  override close() {
+    if (this.running) {
+      this.requestStop();
+      return;
+    }
+    super.close();
+  }
+
+  private requestStop() {
+    if (!this.running) return;
+    this.abort?.abort();
+    if (this.cancelBtn) {
+      this.cancelBtn.disabled = true;
+      this.cancelBtn.setText(t("正在停止…"));
+    }
+    if (this.statusEl) {
+      this.statusEl.setText(t("正在等待当前文件写入完成后停止…"));
+    }
+  }
+
+  private async load(status: HTMLElement, signal: AbortSignal) {
     const el = this.contentEl;
     const archive = await readArchive(this.app);
+    if (signal.aborted || this.closed) return;
     if (archive === null || archive === "unreadable") {
       el.empty();
       el.createEl("p", {
         text: archive === null ? t("库根目录没有署名存档（{path}）。", { path: archivePath() }) : t("{path} 无法读取：格式不符或已损坏。", { path: archivePath() }),
       });
+      const buttons = el.createDiv({ cls: "modal-button-container" });
+      buttons.createEl("button", { text: t("关闭"), attr: { type: "button" } }).addEventListener("click", () => this.close());
       return;
     }
     const notes: Array<{ path: string; hash: string }> = [];
-    for (const file of this.app.vault.getMarkdownFiles()) notes.push({ path: file.path, hash: plainHash(await this.app.vault.cachedRead(file)) });
+    const files = this.app.vault.getMarkdownFiles();
+    for (let i = 0; i < files.length; i++) {
+      if (signal.aborted || this.closed) return;
+      if (i % 10 === 0 || i === files.length - 1) {
+        status.setText(t("正在扫描库中的笔记… {i} / {n}", { i: i + 1, n: files.length }));
+      }
+      const file = files[i];
+      notes.push({ path: file.path, hash: plainHash(await this.app.vault.cachedRead(file)) });
+    }
+    if (signal.aborted || this.closed) return;
     this.archive = archive;
     this.plan = planRestore(archive, notes);
     this.render();
   }
 
   private group(title: string, rows: string[], open = false) {
-    if (!rows.length) return;
-    const d = this.contentEl.createEl("details", { cls: "rk-strip-group" });
-    d.open = open;
-    d.createEl("summary", { text: title });
-    const list = d.createEl("ul", { cls: "rk-strip-list" });
-    for (const r of rows) list.createEl("li", { text: r });
+    collapsiblePaths(this.contentEl, title, rows, open);
   }
 
   private render() {
@@ -329,55 +473,165 @@ export class RestoreArchiveModal extends Modal {
     this.group(t("移除后已修改，无法恢复：{n} 篇", { n: plan.changed.length }), plan.changed.map((e) => e.path));
     this.group(t("未找到对应笔记：{n} 篇", { n: plan.missing.length }), plan.missing.map((e) => e.path));
     this.group(t("多篇笔记内容相同，无法确定对应关系：{n} 篇", { n: plan.ambiguous.length }), plan.ambiguous.map((e) => e.path));
-    if (plan.restore.length < this.archive.notes.length) el.createEl("p", { cls: "rk-strip-note", text: t("无法恢复的条目保留在存档中。") });
+
+    const staleCount = plan.changed.length + plan.missing.length + plan.ambiguous.length;
+    if (staleCount > 0) {
+      el.createEl("p", { cls: "rk-strip-note", text: t("无法恢复的条目保留在存档中。") });
+    }
+
+    const confirmBox = el.createDiv({ cls: "rk-strip-confirm" });
+    confirmBox.hide();
+
+    this.statusEl = el.createEl("p", { cls: "rk-strip-progress" });
+    this.statusEl.hide();
 
     const buttons = el.createDiv({ cls: "modal-button-container" });
-    const go = buttons.createEl("button", { cls: "mod-cta", text: t("恢复 {n} 篇笔记的标记", { n: plan.restore.length }) });
+    if (staleCount > 0) {
+      const discard = buttons.createEl("button", { cls: "mod-warning", text: t("丢弃无法恢复的条目"), attr: { type: "button" } });
+      discard.addEventListener("click", () => {
+        if (this.running) return;
+        confirmBox.empty();
+        confirmBox.show();
+        confirmBox.createEl("p", {
+          cls: "rk-strip-warning",
+          text:
+            plan.restore.length === 0
+              ? t("确认丢弃这 {n} 条无法恢复的记录？存档清空后将移至回收站。", { n: staleCount })
+              : t("确认丢弃这 {n} 条无法恢复的记录？其余 {m} 条可恢复记录会保留在存档中。", { n: staleCount, m: plan.restore.length }),
+        });
+        const confirmRow = confirmBox.createDiv({ cls: "rk-strip-confirm-actions" });
+        const yes = confirmRow.createEl("button", { cls: "mod-warning", text: t("确认丢弃"), attr: { type: "button" } });
+        const no = confirmRow.createEl("button", { text: t("取消"), attr: { type: "button" } });
+        no.addEventListener("click", () => confirmBox.hide());
+        yes.addEventListener("click", () => void this.discardStale());
+      });
+    }
+
+    const go = buttons.createEl("button", { cls: "mod-cta", text: t("恢复 {n} 篇笔记的标记", { n: plan.restore.length }), attr: { type: "button" } });
     go.disabled = !plan.restore.length;
-    buttons.createEl("button", { text: t("取消") }).addEventListener("click", () => this.close());
+    const cancel = buttons.createEl("button", { text: t("取消"), attr: { type: "button" } });
+    this.cancelBtn = cancel;
+    cancel.addEventListener("click", () => this.close());
     go.addEventListener("click", () => {
       if (!this.running && plan.restore.length) void this.run(go);
     });
   }
 
+  private async discardStale() {
+    const stale = new Set<ArchiveEntry>([...this.plan.changed, ...this.plan.missing, ...this.plan.ambiguous]);
+    this.archive.notes = this.archive.notes.filter((e) => !stale.has(e));
+    let ok = true;
+    if (this.archive.notes.length) {
+      ok = await writeArchive(this.app, this.archive);
+      if (ok) {
+        this.plan = { restore: this.plan.restore, changed: [], missing: [], ambiguous: [] };
+        new Notice(t("已丢弃 {n} 条无法恢复的存档记录", { n: stale.size }));
+        this.render();
+      } else {
+        new Notice(t("署名存档未能更新，请重试"));
+      }
+      return;
+    }
+    const file = this.app.vault.getFileByPath(archivePath());
+    if (file) await this.app.fileManager.trashFile(file).catch(() => (ok = false));
+    if (ok) {
+      const el = this.contentEl;
+      el.empty();
+      el.createEl("p", { text: t("已丢弃 {n} 条无法恢复的记录，署名存档已移至回收站。", { n: stale.size }) });
+      const buttons = el.createDiv({ cls: "modal-button-container" });
+      buttons.createEl("button", { cls: "mod-cta", text: t("关闭"), attr: { type: "button" } }).addEventListener("click", () => this.close());
+    } else {
+      new Notice(t("署名存档未能删除，请手动移走"));
+    }
+  }
+
+  private renderSummary(opts: { restored: number; failed: string[]; stopped: string[]; remaining: number; trashed: boolean; archiveOk: boolean }) {
+    const el = this.contentEl;
+    el.empty();
+    const box = el.createDiv({ cls: "rk-strip-summary" });
+    const parts = [t("已恢复 {n} 篇笔记的标记", { n: opts.restored })];
+    if (opts.stopped.length) parts.push(t("已停止，其余 {m} 篇未处理", { m: opts.stopped.length }));
+    if (opts.remaining) parts.push(t("{m} 篇仍保留在存档中", { m: opts.remaining }));
+    else if (opts.trashed) parts.push(t("署名存档已删除"));
+    box.createEl("p", { text: parts.join(t("，")) });
+    if (!opts.archiveOk) {
+      box.createEl("p", { cls: "rk-strip-warning", text: t("署名存档未能更新，其中仍含已恢复的条目") });
+    }
+    collapsiblePaths(box, t("恢复失败或文件已变化：{n} 篇", { n: opts.failed.length }), opts.failed, true);
+    collapsiblePaths(box, t("已停止而未处理：{n} 篇", { n: opts.stopped.length }), opts.stopped);
+    const buttons = el.createDiv({ cls: "modal-button-container" });
+    buttons.createEl("button", { cls: "mod-cta", text: t("关闭"), attr: { type: "button" } }).addEventListener("click", () => this.close());
+  }
+
   private async run(go: HTMLButtonElement) {
     this.running = true;
+    this.abort = new AbortController();
+    const { signal } = this.abort;
     go.disabled = true;
+    if (this.cancelBtn) this.cancelBtn.setText(t("停止"));
+    this.statusEl?.show();
+
     const restored = new Set<ArchiveEntry>();
-    for (const [n, { entry, path }] of this.plan.restore.entries()) {
-      go.setText(t("正在处理 {i} / {n}…", { i: n + 1, n: this.plan.restore.length }));
+    const failed: string[] = [];
+    const stopped: string[] = [];
+    for (let n = 0; n < this.plan.restore.length; n++) {
+      if (signal.aborted) {
+        stopped.push(...this.plan.restore.slice(n).map((r) => r.path));
+        break;
+      }
+      const { entry, path } = this.plan.restore[n];
+      const progressText = t("正在处理 {i} / {n}…", { i: n + 1, n: this.plan.restore.length });
+      go.setText(progressText);
+      this.statusEl?.setText(progressText);
       const file = this.app.vault.getFileByPath(path);
-      if (!file) continue;
+      if (!file) {
+        failed.push(path);
+        continue;
+      }
+      let ok = false;
       try {
         await this.app.vault.process(file, (text) => {
           const out = restoreNote(text, entry);
           if (out === null) return text;
-          restored.add(entry);
+          ok = true;
           return out;
         });
       } catch {
-        restored.delete(entry);
+        ok = false;
       }
+      if (ok) restored.add(entry);
+      else failed.push(path);
     }
 
     this.archive.notes = this.archive.notes.filter((e) => !restored.has(e));
-    let kept = true;
-    if (this.archive.notes.length) kept = await writeArchive(this.app, this.archive);
-    else {
+    let archiveOk = true;
+    let trashed = false;
+    if (this.archive.notes.length) {
+      archiveOk = await writeArchive(this.app, this.archive);
+    } else {
       // The user's choice of trash applies: the system's, the vault's .trash, or none.
       const file = this.app.vault.getFileByPath(archivePath());
-      if (file) await this.app.fileManager.trashFile(file).catch(() => (kept = false));
+      if (file) {
+        await this.app.fileManager
+          .trashFile(file)
+          .then(() => (trashed = true))
+          .catch(() => (archiveOk = false));
+      }
     }
-    this.close();
-    const left = this.archive.notes.length;
-    const parts = [t("已恢复 {n} 篇笔记的标记", { n: restored.size })];
-    if (left) parts.push(t("{m} 篇仍保留在存档中", { m: left }));
-    else if (kept) parts.push(t("署名存档已删除"));
-    if (!kept) parts.push(t("署名存档未能更新，其中仍含已恢复的条目"));
-    new Notice(parts.join(t("，")), 0);
+    this.running = false;
+    this.renderSummary({
+      restored: restored.size,
+      failed,
+      stopped,
+      remaining: this.archive.notes.length,
+      trashed,
+      archiveOk,
+    });
   }
 
   override onClose() {
+    this.closed = true;
+    this.abort?.abort();
     this.contentEl.empty();
   }
 }

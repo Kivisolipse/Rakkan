@@ -1,17 +1,17 @@
 import { editorLivePreviewField, getLanguage, MarkdownView, MenuItem, normalizePath, Notice, Platform, Plugin, TFile, type Component, type Editor, type Menu } from "obsidian";
 import { ChangeSet } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { diffChanges, insertQuote, Parser, parseAuthor, quoteText, setBookColor, signRevision, trimPaste, type Author, type ParseResult } from "./core";
+import { diffChanges, insertQuote, isValidKey, Parser, parseAuthor, parseSignature, quoteText, setBookColor, signRevision, trimPaste, type Author, type ParseResult } from "./core";
 import { parseField, rakkanEditor, refreshEffect } from "./cm6/editor";
 import { STYLES, type StyleSettings } from "./cm6/resolve";
 import { processSection, stopCodeObservers } from "./obsidian/reading";
 import { processWithoutLines } from "./obsidian/embeds";
 import { DEFAULT_SETTINGS, RakkanSettingTab, type RakkanSettings } from "./obsidian/settings";
 import { colorVars, DEFAULT_COLORS, isSafeFamilyId, validColor, type ColorPair } from "./cm6/colors";
-import { loadHands } from "./cm6/hands";
+import { DEFAULT_HANDS, loadHands } from "./cm6/hands";
 import { importFonts } from "./obsidian/fontimport";
 import { HandsView, textFontSet } from "./obsidian/hands";
-import { hasHandsLook, NOTICE_ID, NOTICE_KEY, NoticeModal, setHandsLook } from "./obsidian/whatsnew";
+import { hasHandsLook, NOTICE_ID, NOTICE_KEY, NoticeModal } from "./obsidian/whatsnew";
 import { appDocuments } from "./obsidian/windows";
 import { DiagnosticsModal, statusText } from "./obsidian/statusbar";
 import { NativeSearch } from "./obsidian/search";
@@ -40,7 +40,6 @@ export default class RakkanPlugin extends Plugin {
   /** The colour variables set on the body, to clear what is no longer set. */
   private colorKeys: string[] = [];
   private statusEl: HTMLElement | null = null;
-  private lastResult: ParseResult | null = null;
   private fallbackParser = new Parser();
   /** The search parts that follow the settings: native toggles or none, Omnisearch compatibility or none. */
   private nativeSearch: NativeSearch | null = null;
@@ -101,9 +100,14 @@ export default class RakkanPlugin extends Plugin {
 
     this.statusEl = this.addStatusBarItem();
     this.statusEl.addClass("rk-status", "mod-clickable");
-    this.statusEl.addEventListener("click", () => {
-      const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-      new DiagnosticsModal(this.app, this.lastResult?.diagnostics ?? [], view).open();
+    this.statusEl.setAttribute("role", "button");
+    this.statusEl.setAttribute("tabindex", "0");
+    this.statusEl.addEventListener("click", () => this.openDiagnostics());
+    this.statusEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        this.openDiagnostics();
+      }
     });
     const refreshStatus = () => this.updateStatus();
     this.registerEvent(this.app.workspace.on("active-leaf-change", refreshStatus));
@@ -144,7 +148,8 @@ export default class RakkanPlugin extends Plugin {
     this.registerEvent(
       this.app.workspace.on("file-menu", (menu, file) => {
         if (!(file instanceof TFile) || file.extension !== "md") return;
-        menu.addItem((item) => item.setTitle(t("导出为 PDF（Rakkan）…")).setIcon("file-output").setSection("action").onClick(() => this.openPdfExport(file)));
+        const label = Platform.isDesktopApp ? t("导出为 PDF（Rakkan）…") : t("导出为 HTML（Rakkan）…");
+        menu.addItem((item) => item.setTitle(label).setIcon("file-output").setSection("action").onClick(() => this.openPdfExport(file)));
       }),
     );
   }
@@ -242,7 +247,7 @@ export default class RakkanPlugin extends Plugin {
     // Works in reading view too, which the editor commands do not.
     this.addCommand({
       id: "export-pdf",
-      name: t("导出为 PDF…"),
+      name: Platform.isDesktopApp ? t("导出为 PDF…") : t("导出为 HTML…"),
       checkCallback: (checking) => {
         const file = this.app.workspace.getActiveFile();
         if (!file || file.extension !== "md") return false;
@@ -299,11 +304,7 @@ export default class RakkanPlugin extends Plugin {
     this.addCommand({
       id: "show-diagnostics",
       name: t("查看提醒"),
-      callback: () => {
-        this.updateStatus();
-        const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-        new DiagnosticsModal(this.app, this.lastResult?.diagnostics ?? [], view).open();
-      },
+      callback: () => this.openDiagnostics(),
     });
     this.addCommand({
       id: "show-notice",
@@ -324,10 +325,40 @@ export default class RakkanPlugin extends Plugin {
     });
   }
 
+  private resolveDefaultAuthorKey(): string | undefined {
+    const raw = this.settings.defaultSignature.trim();
+    if (!raw) return undefined;
+    const authors = this.allAuthors();
+    if (raw.startsWith("@")) {
+      const k = raw.slice(1);
+      if (authors[k]) return k;
+    }
+    if (authors[raw]) return raw;
+    const sig = parseSignature(raw);
+    const list = Object.values(authors);
+    if (sig.id) {
+      const byId = list.find((a) => a.id?.toLowerCase() === sig.id?.toLowerCase());
+      if (byId) return byId.key;
+    }
+    if (sig.name) {
+      const byName = list.find((a) => a.name?.toLowerCase() === sig.name?.toLowerCase());
+      if (byName) return byName.key;
+    }
+    return undefined;
+  }
+
   private async pasteAsAIFromClipboard(view: EditorView) {
     try {
       const text = await navigator.clipboard.readText();
-      if (text) pasteAsAI(view, text);
+      if (!text.trim()) {
+        new Notice(t("剪贴板为空"));
+        return;
+      }
+      const key = this.resolveDefaultAuthorKey();
+      const { failed } = pasteAsAI(view, text, this.settings.defaultSignature, key);
+      if (failed > 0) {
+        new Notice(t("{n} 行含引用或代码，未能标记为 AI", { n: failed }));
+      }
     } catch {
       new Notice(t("无法读取剪贴板"));
     }
@@ -337,9 +368,22 @@ export default class RakkanPlugin extends Plugin {
     void navigator.clipboard
       .readText()
       .then((text) => {
-        if (!text.trim()) return;
+        if (!text.trim()) {
+          new Notice(t("剪贴板为空"));
+          return;
+        }
         new AuthorPickerModal(this.app, { authors: () => Object.values(this.allAuthors()) }, (key) => {
-          const quoted = quoteText(text, key);
+          if (!isValidKey(key)) {
+            new Notice(t("无效的作者 key，未粘贴引用"));
+            return;
+          }
+          let quoted: string;
+          try {
+            quoted = quoteText(text, key);
+          } catch {
+            new Notice(t("无效的作者 key，未粘贴引用"));
+            return;
+          }
           if (!quoted) return;
           // One line stays in the line; a cited blockquote is a paragraph of its own.
           const lead = quoted.startsWith(">") && editor.getCursor("from").ch !== 0 ? "\n\n" : "";
@@ -402,7 +446,14 @@ export default class RakkanPlugin extends Plugin {
       { title: t("粘贴为引用"), icon: "quote", run: () => this.pasteAsQuote(editor) },
       { title: t("澄清引文"), icon: "message-square-quote", run: () => this.clarifyQuote(view) },
       { title: t("插入 AI 块"), icon: "square-plus", run: () => insertBlock(view, this.settings.defaultSignature) },
-      { title: t("导出为 PDF…"), icon: "file-output", run: () => { const f = this.app.workspace.getActiveFile(); if (f) this.openPdfExport(f); } },
+      {
+        title: Platform.isDesktopApp ? t("导出为 PDF…") : t("导出为 HTML…"),
+        icon: "file-output",
+        run: () => {
+          const f = this.app.workspace.getActiveFile();
+          if (f) this.openPdfExport(f);
+        },
+      },
     );
 
     // setSubmenu exists in the app but not in the published typings.
@@ -453,6 +504,10 @@ export default class RakkanPlugin extends Plugin {
           this.app,
           { authors: () => Object.values(this.allAuthors()).filter((a) => a.kind === "ai") },
           (key) => {
+            if (key && !isValidKey(key)) {
+              new Notice(t("无效的作者 key，未标记改动"));
+              return;
+            }
             if (view.state.sliceDoc(from, to) !== original) {
               new Notice(t("选择作者期间原文已改动，请重试"));
               return;
@@ -487,10 +542,19 @@ export default class RakkanPlugin extends Plugin {
     return fromEditor ?? this.fallbackParser.parse(view.getViewData());
   }
 
+  private openDiagnostics() {
+    this.updateStatus();
+    const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+    const result = this.currentResult();
+    new DiagnosticsModal(this.app, result, this.allAuthors(result), view, () => {
+      this.updateStatus();
+      return this.currentResult();
+    }).open();
+  }
+
   updateStatus() {
     if (!this.statusEl) return;
     const r = this.settings.showStatusBar ? this.currentResult() : null;
-    this.lastResult = r;
     const { text, title } = r ? statusText(r, this.allAuthors(r)) : { text: "", title: "" };
     this.statusEl.setText(text);
     this.statusEl.setAttribute("aria-label", title);
@@ -546,6 +610,12 @@ export default class RakkanPlugin extends Plugin {
     new AuthorsModal(this.app, {
       authors: () => Object.values(this.authors),
       extraPrefixes: () => this.settings.extraPrefixes,
+      hasBook: () => this.app.vault.getAbstractFileByPath(this.settings.bookPath) instanceof TFile,
+      createBook: async () => {
+        await createBook(this.app, this.settings.bookPath);
+        await this.reloadBook();
+        this.refresh();
+      },
       editBook: (change) => this.editBook(change),
       setColor: (key, color, color2) => this.setAuthorColor(key, color, color2),
     }).open();
@@ -624,7 +694,12 @@ export default class RakkanPlugin extends Plugin {
     const saved = (await this.loadData()) as Partial<RakkanSettings> | null;
     this.fresh = !saved;
     this.upgraded = !!saved && saved.hands == null;
-    this.settings = { ...DEFAULT_SETTINGS, ...saved, hands: loadHands(saved?.hands ?? DEFAULT_SETTINGS.hands) };
+    this.settings = {
+      ...DEFAULT_SETTINGS,
+      ...saved,
+      // Pre-Hands vaults keep their existing look intact until the user opts in via NoticeModal.
+      hands: loadHands(saved?.hands ?? (this.upgraded ? DEFAULT_HANDS : DEFAULT_SETTINGS.hands)),
+    };
     setLanguage(this.settings.language, getLanguage());
     // Drop style names that no longer exist (the old background styles).
     const s = this.settings;
@@ -662,8 +737,6 @@ export default class RakkanPlugin extends Plugin {
       typeof s.sourceOpacity === "number" && Number.isFinite(s.sourceOpacity)
         ? Math.min(1, Math.max(0, s.sourceOpacity))
         : DEFAULT_SETTINGS.sourceOpacity;
-    // Hands is the default look: settings saved before it existed take it too, and the welcome window offers the colour look back.
-    if (this.upgraded) setHandsLook(s);
   }
 
   /** data.json changed on disk (Obsidian Sync brought another device's settings): apply them without a restart. */
@@ -715,11 +788,13 @@ export default class RakkanPlugin extends Plugin {
   openNotice(fresh = false) {
     new NoticeModal(this.app, {
       fresh,
+      upgraded: this.upgraded,
       settings: this.settings,
       authors: this.authors,
       textFontSet: textFontSet(this.app),
       importFonts: (doc) => this.importFonts(doc),
       save: () => this.saveSettings(),
+      saveHands: () => this.saveHands(),
       preview: (on) => this.hands.preview(on),
     }).open();
   }

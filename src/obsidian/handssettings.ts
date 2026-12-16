@@ -2,7 +2,7 @@
 // preview that shows which font each kind of author ends up in, font files in
 // the vault, AI fonts per family or model, and the settings as CSS.
 
-import { debounce, FuzzySuggestModal, getLanguage, Modal, Notice, Platform, setIcon, Setting, TFile, type App, type FuzzyMatch } from "obsidian";
+import { debounce, FuzzySuggestModal, getLanguage, Modal, normalizePath, Notice, Platform, setIcon, Setting, TFile, type App, type FuzzyMatch } from "obsidian";
 import {
   allGroupKeys,
   appNoteLang,
@@ -61,6 +61,46 @@ const SAMPLES = [
   { lang: "en", label: "English", text: "Call me Ishmael." },
   { lang: "ko", label: "한국어", text: "나 보기가 역겨워" },
 ];
+
+export interface PreviewSample {
+  lang: string;
+  label: string;
+  text: string;
+}
+
+/** Pick script-appropriate preview sample text for a custom BCP 47 tag. */
+export function sampleTextForTag(tag: string): string {
+  const lower = tag.toLowerCase();
+  if (lower.startsWith("zh-hant") || lower.startsWith("zh-tw") || lower.startsWith("zh-hk") || lower.startsWith("zh-mo")) {
+    return "春眠不覺曉，處處聞啼鳥。";
+  }
+  if (lower.startsWith("zh")) return "春眠不觉晓，处处闻啼鸟。";
+  if (lower.startsWith("ja")) return "吾輩は猫である。";
+  if (lower.startsWith("ko")) return "나 보기가 역겨워";
+  if (lower.startsWith("fr")) return "Longtemps, je me suis couché de bonne heure.";
+  if (lower.startsWith("de")) return "Die Verwandlung begann eines Morgens.";
+  if (lower.startsWith("es")) return "En un lugar de la Mancha.";
+  if (lower.startsWith("ru")) return "Все счастливые семьи похожи друг на друга.";
+  if (lower.startsWith("el")) return "Ἄνδρα μοι ἔννεπε, Μοῦσα.";
+  return "Call me Ishmael. 12345";
+}
+
+/** Built-in preview samples plus a dynamic row for the active custom Font group when not already listed. */
+export function previewSamples(activeTag: string): PreviewSample[] {
+  if (!activeTag || activeTag === "default") return SAMPLES;
+  const lower = activeTag.toLowerCase();
+  if (SAMPLES.some((s) => s.lang.toLowerCase() === lower)) return SAMPLES;
+  return [{ lang: activeTag, label: activeTag, text: sampleTextForTag(activeTag) }, ...SAMPLES];
+}
+
+/** Detect font fingerprint collisions across all three role pairs (`human`, `ai`, `quote`). */
+export function detectFontCollisions(label: string, prints: Record<Role, string>): string[] {
+  const warnings: string[] = [];
+  if (prints.human === prints.ai) warnings.push(t("{lang}：人写与 AI 显示为同一字体", { lang: label }));
+  if (prints.human === prints.quote) warnings.push(t("{lang}：人写与引文显示为同一字体", { lang: label }));
+  if (prints.ai === prints.quote) warnings.push(t("{lang}：AI 与引文显示为同一字体", { lang: label }));
+  return warnings;
+}
 
 /** The class that gives a preview cell a role's font, by the same rules as in notes. */
 const ROLE_CLASS: Record<Role, string> = { human: "rk-island", ai: "rk-ai", quote: "rk-quote" };
@@ -143,13 +183,17 @@ export class HandsPanel {
           ),
         ),
         shown(
-          row(t("正文使用人写字体"), t("关闭时，仅 AI 文字中的原创部分使用人写字体。外观设置中指定了正文字体时，正文保持该字体。"), (r) =>
-            r.addToggle((tg) =>
-              tg.setValue(h.bodyText).onChange(async (v) => {
-                h.bodyText = v;
-                await this.host.saveLight();
-              }),
-            ),
+          row(
+            t("正文使用人写字体"),
+            t("关闭时，仅 AI 文字中的原创部分使用人写字体。外观设置中指定了正文字体时，正文保持该字体。"),
+            (r) =>
+              r.addToggle((tg) =>
+                tg.setValue(h.bodyText).onChange(async (v) => {
+                  h.bodyText = v;
+                  await this.host.saveLight();
+                }),
+              ),
+            { inline: true },
           ),
         ),
         shown(
@@ -166,16 +210,20 @@ export class HandsPanel {
           ),
         ),
         shown(
-          row(t("语言字段"), t("笔记 frontmatter 中表示语言的字段，值为 BCP 47 语言标签，如 zh-Hans、ja、en。用于选择字体组。"), (r) =>
-            r.addText((tx) =>
-              tx
-                .setPlaceholder("lang")
-                .setValue(h.langKey)
-                .onChange((v) => {
-                  h.langKey = v.trim() || "lang";
-                  this.redrawSoon();
-                }),
-            ),
+          row(
+            t("语言字段"),
+            t("笔记 frontmatter 中表示语言的字段，值为 BCP 47 语言标签，如 zh-Hans、ja、en。用于选择字体组。"),
+            (r) =>
+              r.addText((tx) =>
+                tx
+                  .setPlaceholder("lang")
+                  .setValue(h.langKey)
+                  .onChange((v) => {
+                    h.langKey = v.trim() || "lang";
+                    this.redrawSoon();
+                  }),
+              ),
+            { inline: true },
           ),
         ),
         shown(this.groupRow()),
@@ -183,29 +231,34 @@ export class HandsPanel {
         ...ROLES.map((role) => shown(this.roleRow(role))),
         shown({ name: t("预览"), render: (r) => this.preview(r) }),
         shown(
-          row(t("按家族或模型指定 AI 字体"), t("每行一项：家族、模型 ID 或 @key = 字体栈。模型优先于家族；字体中没有的字符使用 AI 字体栈。"), (r) =>
-            r.addTextArea((ta) => {
-              ta.setPlaceholder("claude = Georgia, serif\nclaude-opus-5-5 = Palatino, serif\n@gpt = Inter, sans-serif")
-                .setValue([...Object.entries(h.familyFont), ...Object.entries(h.modelFont)].map(([k, v]) => `${k} = ${v}`).join("\n"))
-                .onChange((v) => {
-                  const families = new Set(this.host.familyIds());
-                  h.familyFont = {};
-                  h.modelFont = {};
-                  for (const [key, stack] of Object.entries(parseFontLines(v))) (families.has(key) ? h.familyFont : h.modelFont)[key] = stack;
-                  this.redrawSoon();
-                });
-              ta.inputEl.rows = 3;
-            }),
+          row(
+            t("按家族或模型指定 AI 字体"),
+            t("每行一项：家族、模型 ID 或 @key = 字体栈。模型优先于家族；字体中没有的字符使用 AI 字体栈。"),
+            (r) =>
+              r.addTextArea((ta) => {
+                ta.setPlaceholder("claude = Georgia, serif\nclaude-opus-5-5 = Palatino, serif\n@gpt = Inter, sans-serif")
+                  .setValue([...Object.entries(h.familyFont), ...Object.entries(h.modelFont)].map(([k, v]) => `${k} = ${v}`).join("\n"))
+                  .onChange((v) => {
+                    const families = new Set(this.host.familyIds());
+                    h.familyFont = {};
+                    h.modelFont = {};
+                    for (const [key, stack] of Object.entries(parseFontLines(v))) (families.has(key) ? h.familyFont : h.modelFont)[key] = stack;
+                    this.redrawSoon();
+                  });
+                ta.inputEl.rows = 3;
+              }),
+            { inline: true },
           ),
         ),
         shown(
           row(
             t("库里的字体文件"),
-            t("从设备导入字体文件（.ttf、.otf、.woff、.woff2），或选用库中已有的文件。文件存入附件文件夹，随库同步，按字体自身的名称使用：内置字体栈列出的字体导入后即生效。iPhone 和 iPad 只能用这种方式使用系统以外的字体。"),
+            t("从设备导入字体文件（.ttf、.otf、.woff、.woff2），或选用库中已有的文件。文件存入附件文件夹，随库同步。.ttf/.otf/.woff 自动读取内部名称，.woff2 暂用文件名（可在下方改名）。iPhone 和 iPad 只能用这种方式使用系统以外的字体。"),
             (r) => {
               r.addButton((b) => b.setButtonText(t("从库中添加…")).onClick(() => this.addVaultFont()));
               r.addButton((b) => b.setButtonText(t("导入…")).onClick(() => this.importFonts(r.settingEl.doc)));
             },
+            { inline: true },
           ),
         ),
         ...h.vaultFonts.map((f, i) => shown(this.vaultFontRow(f.family, f.path, i))),
@@ -368,12 +421,13 @@ export class HandsPanel {
     const grid = r.settingEl.createDiv({ cls: "rk-hands-preview" });
     grid.createDiv();
     for (const role of ROLES) grid.createDiv({ cls: "rk-hands-preview-head", text: roleLabel(role) });
-    const lines = SAMPLES.map((s) => {
+    const lines = previewSamples(this.current()).map((s) => {
       const line = grid.createDiv({ cls: "rk-hands-preview-row" });
       line.createDiv({ cls: "rk-hands-preview-label", text: s.label });
       const cells = {} as Record<Role, { sample: HTMLElement; used: HTMLElement }>;
       for (const role of ROLES) {
         const cell = line.createDiv({ cls: "rk-hands-cell" });
+        cell.createDiv({ cls: "rk-hands-cell-role", text: roleLabel(role) });
         cells[role] = { sample: cell.createDiv({ cls: `rk-hands-sample ${ROLE_CLASS[role]}`, text: s.text }), used: cell.createDiv({ cls: "rk-hands-used" }) };
       }
       return { s, line, cells };
@@ -398,7 +452,7 @@ export class HandsPanel {
           const first = missing[0];
           if (first && !first.startsWith("Rakkan ")) el.createSpan({ cls: "rk-hands-missing", text: " · " + t("{name} 未安装", { name: first }) });
           // Nothing of the language's list for the role is installed: where to get an open font of it.
-          const offer = !used || isGeneric(used) ? OPEN_FONTS[s.lang as PresetId]?.[role] : undefined;
+          const offer = !used || isGeneric(used) ? OPEN_FONTS[notePreset(s.lang)]?.[role] : undefined;
           if (offer) {
             el.createEl("br");
             el.createEl("a", { text: downloadLabel(offer, t), href: offer.url });
@@ -409,8 +463,13 @@ export class HandsPanel {
             });
           }
         }
-        if (fonts.human.print === fonts.ai.print) same.push(t("{lang}：人写与 AI 显示为同一字体", { lang: s.label }));
-        if (fonts.human.print === fonts.quote.print) same.push(t("{lang}：人写与引文显示为同一字体", { lang: s.label }));
+        same.push(
+          ...detectFontCollisions(s.label, {
+            human: fonts.human.print,
+            ai: fonts.ai.print,
+            quote: fonts.quote.print,
+          }),
+        );
       }
       warn.empty();
       warn.toggle(same.length > 0);
@@ -445,8 +504,13 @@ export class HandsPanel {
       name: family,
       render: (r) => {
         const h = this.host.hands();
+        const exists = this.host.app.vault.getAbstractFileByPath(normalizePath(path)) instanceof TFile;
         r.setDesc(path);
         r.settingEl.addClass("rk-hands-vault-font");
+        if (!exists) {
+          r.settingEl.addClass("rk-hands-vault-missing");
+          r.nameEl.createSpan({ cls: "rk-hands-missing-badge", text: t("文件不存在") });
+        }
         r.addText((tx) => {
           tx.setValue(family).onChange((v) => {
             const f = h.vaultFonts[index];

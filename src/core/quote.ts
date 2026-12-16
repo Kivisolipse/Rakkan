@@ -16,7 +16,10 @@ export interface QuoteOptions {
 /** Every character CommonMark lets a backslash escape. */
 const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/g;
 /** A key as SPEC §4.1 has it: no whitespace and no square brackets. */
-const KEY_RE = /^[^\s[\]]+$/u;
+export const KEY_RE = /^[^\s[\]]+$/u;
+
+/** Whether `key` is a valid Rakkan author key (non-empty, no whitespace, brackets, or `@`). */
+export const isValidKey = (key: string): boolean => KEY_RE.test(key) && !key.includes("@");
 /** The fence rule of the parser (parse.ts), after the container prefix. */
 const FENCE_RE = /^(`{3,}|~{3,})([^]*)$/; // U+2028 ends no line, so `.` would miss it
 const BLANK_RE = /^[ \t]*$/;

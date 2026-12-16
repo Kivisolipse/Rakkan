@@ -36,13 +36,21 @@ export interface Group {
   items: Row[];
 }
 
-/** A row whose explanation sits behind an info icon; the settings search still reads it. */
-export function row(name: string, desc: string | undefined, build: (setting: Setting) => unknown): Row {
+export interface RowOptions {
+  /** Render `desc` visibly inline via `Setting.setDesc()` instead of behind a disclosure button. */
+  inline?: boolean;
+}
+
+/** A row whose explanation sits inline (when `options.inline`) or behind an accessible info button; settings search always reads `desc`. */
+export function row(name: string, desc: string | undefined, build: (setting: Setting) => unknown, options?: RowOptions): Row {
   return {
     name,
     desc,
     render: (r) => {
-      if (desc) hint(r.setDesc(""), desc);
+      if (desc) {
+        if (options?.inline) r.setDesc(desc);
+        else hint(r.setDesc(""), desc);
+      }
       build(r);
     },
   };

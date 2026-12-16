@@ -76,6 +76,8 @@ function setColourLook(s: RakkanSettings) {
 export interface NoticeOptions {
   /** A first install: the window welcomes instead of announcing. */
   fresh: boolean;
+  /** Upgraded from a pre-Hands version: existing styles were kept intact. */
+  upgraded?: boolean;
   settings: RakkanSettings;
   authors: StyleSettings["authors"];
   /** A text font chosen in Appearance, which keeps body text in its own font. */
@@ -84,13 +86,15 @@ export interface NoticeOptions {
   importFonts(doc: Document): Promise<string[]>;
   /** Save the settings and redraw the notes. */
   save(): Promise<void>;
+  /** Save only Hands/font metadata without altering active style mode. */
+  saveHands?: () => Promise<void>;
   /** Load the Hands fonts and variables while the window is open, though Hands is off. */
   preview(on: boolean): void;
 }
 
 export class NoticeModal extends Modal {
   private lang: Lang = language();
-  /** The language of a note that names none, whose fonts the samples show: the app's, whatever language the window is read in. */
+  /** The app's note language, used as baseline when matching the active preview switcher. */
   private noteLang = appNoteLang(getLanguage());
   /** Counts renders, so that a font check of an earlier one is dropped. */
   private run = 0;
@@ -100,6 +104,12 @@ export class NoticeModal extends Modal {
     private o: NoticeOptions,
   ) {
     super(app);
+  }
+
+  /** Active preview BCP 47 language synchronized with the `中/EN` switcher. */
+  private activeNoteLang(): string {
+    if (this.lang === "zh") return this.noteLang?.startsWith("zh") ? this.noteLang : "zh-Hans";
+    return this.noteLang?.startsWith("en") ? this.noteLang : "en";
   }
 
   override onOpen() {
@@ -126,6 +136,12 @@ export class NoticeModal extends Modal {
         ? t("Rakkan 默认使用字迹：人写、AI 与引文各用一种字体，AI 与引文加下划线。")
         : t("人写、AI 与引文各用一种字体，AI 与引文加下划线。只改变显示，不改动文件。"),
     });
+    if (!o.fresh && !on) {
+      contentEl.createEl("p", {
+        cls: "rk-news-sub",
+        text: t("您原有的库样式未被改动。"),
+      });
+    }
 
     const hands: StyleSettings = { ...s, authors: o.authors, aiStyle: "underline", quoteStyle: "underline", forceStyle: "", hands: { ...s.hands, enabled: true } };
     const panels = contentEl.createDiv({ cls: "rk-news-panels" });
@@ -141,7 +157,7 @@ export class NoticeModal extends Modal {
     const langs = bar.createDiv({ cls: "rk-news-lang" });
     for (const [lang, label] of [["zh", "中"], ["en", "EN"]] as const) {
       if (lang === "en") langs.createSpan({ text: "/" });
-      const b = langs.createEl("button", { cls: "rk-news-lang-opt", text: label, attr: { "aria-pressed": String(lang === this.lang), lang } });
+      const b = langs.createEl("button", { cls: "rk-news-lang-opt", text: label, attr: { type: "button", "aria-pressed": String(lang === this.lang), lang } });
       b.addEventListener("click", () => {
         if (this.lang === lang) return;
         this.lang = lang;
@@ -151,7 +167,14 @@ export class NoticeModal extends Modal {
     if (on) bar.createEl("button", { text: t("改用彩色字") }).addEventListener("click", () => void this.choose(setColourLook));
     else bar.createEl("button", { text: t("保持现状") }).addEventListener("click", () => this.close());
     const cta = bar.createEl("button", { cls: "mod-cta", text: t("使用字迹") });
-    cta.addEventListener("click", () => (on ? this.close() : void this.choose(setHandsLook)));
+    cta.addEventListener("click", () => {
+      if (on) {
+        if (o.fresh) void this.choose(setHandsLook);
+        else this.close();
+      } else {
+        void this.choose(setHandsLook);
+      }
+    });
     // Enter takes the main button, once Obsidian has focused the window's first button; no focus ring, as nobody tabbed there.
     window.setTimeout(() => cta.focus({ focusVisible: false } as FocusOptions), 0);
 
@@ -169,7 +192,7 @@ export class NoticeModal extends Modal {
     const sample = SAMPLES[this.lang];
     const panel = parent.createDiv({ cls: "rk-news-panel" });
     panel.createDiv({ cls: "rk-news-label", text: label });
-    const box = panel.createDiv({ cls: `rk-news-sample ${cls}`, attr: { lang: this.noteLang ?? "zh-Hans" } });
+    const box = panel.createDiv({ cls: `rk-news-sample ${cls}`, attr: { lang: this.activeNoteLang() } });
     for (const para of sample.paras) {
       const p = box.createEl("p");
       for (const [role, text] of para) {
@@ -215,7 +238,7 @@ export class NoticeModal extends Modal {
     for (const m of messages) warn.createDiv({ text: m });
     // Download in the browser, then bring the file in: the plugin fetches nothing itself.
     const fix = warn.createDiv({ cls: "rk-news-fix" });
-    const preset = notePreset(this.noteLang);
+    const preset = notePreset(this.activeNoteLang());
     const open = OPEN_FONTS[preset] ?? {};
     for (const f of [humanMissing ? open.human : undefined, quoteMissing ? open.quote : undefined]) {
       if (f) fix.createEl("button", { text: downloadLabel(f, t) }).addEventListener("click", () => window.open(f.url));
@@ -228,7 +251,7 @@ export class NoticeModal extends Modal {
         const group = this.o.settings.hands.groups.default;
         if (mine && group) {
           useFont(group[role], mine);
-          await this.o.save();
+          await (this.o.saveHands ? this.o.saveHands() : this.o.save());
         }
         if (added.length && warn.isConnected) this.render();
       });

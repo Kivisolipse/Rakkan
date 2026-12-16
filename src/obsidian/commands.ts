@@ -160,7 +160,82 @@ export function fixBlankLines(view: EditorView): number {
   return changes.length;
 }
 
-export function pasteAsAI(view: EditorView, text: string) {
+const BLOCK_DELIM_RE = /^([ \t]*)(&&(?:\s|$))/;
+const FENCE_RE = /^[ \t]*(`{3,}|~{3,})/;
+const MATH_BLOCK_RE = /^[ \t]*\$\$/;
+
+/** Escape `@@` islands and bare `&&` block lines inside pasted AI block content so the block cannot close early. */
+export function escapeBlockBody(text: string): string {
+  const lines = text.split("\n");
+  let fenceChar = "";
+  let fenceLen = 0;
+  return lines
+    .map((line) => {
+      const fm = FENCE_RE.exec(line);
+      if (fenceChar) {
+        if (fm && fm[1][0] === fenceChar && fm[1].length >= fenceLen && line.trim() === fm[1]) {
+          fenceChar = "";
+          fenceLen = 0;
+        }
+        return line;
+      }
+      if (fm) {
+        fenceChar = fm[1][0];
+        fenceLen = fm[1].length;
+        return line;
+      }
+      const escapedAt = escapeIslands(line);
+      return escapedAt.replace(BLOCK_DELIM_RE, "$1\\$2");
+    })
+    .join("\n");
+}
+
+/** Whether pasted text should be wrapped in a signed `&& signature` block instead of inline `&&…&&` spans. */
+export function shouldWrapAIBlock(plain: string): boolean {
+  if (plain.includes("\n")) return true;
+  return FENCE_RE.test(plain) || MATH_BLOCK_RE.test(plain);
+}
+
+export function pasteAsAI(view: EditorView, text: string, signature?: string, key?: string): { failed: number } {
   const plain = text.replace(/\r\n/g, "\n");
-  pasteWithOwners(view, { plain, owners: "A".repeat(plain.length) });
+  const sig = signature?.replace(/&&/g, "").trim();
+  if (sig && shouldWrapAIBlock(plain)) {
+    const { state } = view;
+    const { doc } = state;
+    const sel = state.selection.main;
+    const r = state.field(parseField);
+    const first = doc.lineAt(sel.from);
+    const last = doc.lineAt(sel.to);
+    const ctx = r.lineContexts[first.number - 1];
+    const inHumanProse = ctx?.mode === "prose" && ctx.pair === "human" && ctx.prefix === 0;
+    if (inHumanProse) {
+      const beforeOnLine = first.text.slice(0, sel.from - first.from);
+      const afterOnLine = last.text.slice(sel.to - last.from);
+      let lead = "";
+      if (beforeOnLine.trim() !== "") {
+        lead = "\n\n";
+      } else if (first.number > 1 && !BLANK.test(doc.line(first.number - 1).text)) {
+        lead = "\n";
+      }
+      let trail = "";
+      if (afterOnLine.trim() !== "") {
+        trail = "\n\n";
+      } else if (last.number < doc.lines && !BLANK.test(doc.line(last.number + 1).text)) {
+        trail = "\n";
+      }
+      const body = escapeBlockBody(plain);
+      const insert = `${lead}&& ${sig}\n\n${body}\n\n&&${trail}`;
+      const replaceFrom = beforeOnLine.trim() === "" ? first.from : sel.from;
+      const replaceTo = afterOnLine.trim() === "" ? last.to : sel.to;
+      const cursor = replaceFrom + insert.length - trail.length;
+      view.dispatch({
+        changes: { from: replaceFrom, to: replaceTo, insert },
+        selection: { anchor: cursor },
+        userEvent: "input.paste",
+        scrollIntoView: true,
+      });
+      return { failed: 0 };
+    }
+  }
+  return pasteWithOwners(view, { plain, owners: "A".repeat(plain.length), ...(key ? { key } : {}) });
 }

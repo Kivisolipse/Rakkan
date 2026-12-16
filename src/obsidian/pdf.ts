@@ -11,7 +11,7 @@ import { Component, MarkdownRenderer, Modal, normalizePath, Notice, Platform, Se
 import { exportPlain, parse, splitSections, type ParseResult } from "../core";
 import { colorCss, colorVars, type ColorSettings } from "../cm6/colors";
 import { processSection, type ReadingDeps } from "./reading";
-import { t } from "../i18n";
+import { language, t } from "../i18n";
 import { hint } from "./hint";
 import { showValue } from "./settingrow";
 
@@ -104,9 +104,15 @@ export class PdfModal extends Modal {
 
   override onOpen() {
     const { contentEl, titleEl } = this;
+    const desktop = Platform.isDesktopApp;
     this.modalEl.addClass("mod-narrow");
-    titleEl.setText(t("导出为 PDF"));
-    contentEl.createEl("p", { cls: "u-muted", text: t("把「{name}」导出为 PDF。", { name: this.file.basename }) });
+    titleEl.setText(desktop ? t("导出为 PDF") : t("导出为 HTML"));
+    contentEl.createEl("p", {
+      cls: "u-muted",
+      text: desktop
+        ? t("把「{name}」导出为 PDF。", { name: this.file.basename })
+        : t("把「{name}」保存为 HTML 文件，之后可在浏览器中打开并打印为 PDF。", { name: this.file.basename }),
+    });
 
     new Setting(contentEl)
       .setName(t("内容"))
@@ -119,38 +125,45 @@ export class PdfModal extends Modal {
           .onChange((v) => (this.o.content = v as PdfOptions["content"])),
       );
     new Setting(contentEl).setName(t("笔记名作标题")).addToggle((t) => t.setValue(this.o.includeName).onChange((v) => (this.o.includeName = v)));
-    new Setting(contentEl).setName(t("页面尺寸")).addDropdown((d) => {
-      for (const s of ["A3", "A4", "A5", "Legal", "Letter", "Tabloid"]) d.addOption(s, s);
-      d.setValue(this.o.pageSize).onChange((v) => (this.o.pageSize = v as PdfOptions["pageSize"]));
-    });
-    new Setting(contentEl).setName(t("横向打印")).addToggle((t) => t.setValue(this.o.landscape).onChange((v) => (this.o.landscape = v)));
-    new Setting(contentEl).setName(t("页边距")).addDropdown((d) =>
-      d
-        .addOption("0", t("默认"))
-        .addOption("2", t("最小"))
-        .addOption("1", t("无"))
-        .setValue(this.o.margin)
-        .onChange((v) => (this.o.margin = v as PdfOptions["margin"])),
-    );
-    new Setting(contentEl).setName(t("页码")).addToggle((t) => t.setValue(this.o.pageNumbers).onChange((v) => (this.o.pageNumbers = v)));
+    if (desktop) {
+      new Setting(contentEl).setName(t("页面尺寸")).addDropdown((d) => {
+        for (const s of ["A3", "A4", "A5", "Legal", "Letter", "Tabloid"]) d.addOption(s, s);
+        d.setValue(this.o.pageSize).onChange((v) => (this.o.pageSize = v as PdfOptions["pageSize"]));
+      });
+      new Setting(contentEl).setName(t("横向打印")).addToggle((t) => t.setValue(this.o.landscape).onChange((v) => (this.o.landscape = v)));
+      new Setting(contentEl).setName(t("页边距")).addDropdown((d) =>
+        d
+          .addOption("0", t("默认"))
+          .addOption("2", t("最小"))
+          .addOption("1", t("无"))
+          .setValue(this.o.margin)
+          .onChange((v) => (this.o.margin = v as PdfOptions["margin"])),
+      );
+      new Setting(contentEl).setName(t("页码")).addToggle((t) => t.setValue(this.o.pageNumbers).onChange((v) => (this.o.pageNumbers = v)));
+    }
     new Setting(contentEl)
       .setName(t("文末署名统计"))
       .then((row) => hint(row, t("原创、AI 生成（按模型）与引用各自的字数。")))
       .addToggle((t) => t.setValue(this.o.summary).onChange((v) => (this.o.summary = v)));
-    new Setting(contentEl)
-      .setName(t("缩放比例"))
-      .addSlider((s) => showValue(s).setLimits(10, 100, 1).setValue(this.o.scale).onChange((v) => (this.o.scale = v)));
+    if (desktop) {
+      new Setting(contentEl)
+        .setName(t("缩放比例"))
+        .addSlider((s) => showValue(s).setLimits(10, 100, 1).setValue(this.o.scale).onChange((v) => (this.o.scale = v)));
+    }
 
-    new Setting(contentEl)
-      .addButton((b) =>
+    const actions = new Setting(contentEl);
+    if (desktop) {
+      actions.addButton((b) =>
         b.setButtonText(t("预览")).onClick(async () => {
           this.save(this.o);
           await this.preview(this.o);
         }),
-      )
+      );
+    }
+    actions
       .addButton((b) =>
         b
-          .setButtonText(t("导出"))
+          .setButtonText(desktop ? t("导出") : t("导出 HTML"))
           .setCta()
           .onClick(async () => {
             this.save(this.o);
@@ -590,11 +603,22 @@ export function escapeStyleContent(css: string): string {
   return css.replace(/<\/(style)/gi, "\\3c /$1");
 }
 
+/** Resolve HTML root `lang` attribute and base body font stack for exported HTML. */
+export function htmlDocumentMeta(noteLang: string | null | undefined, uiLang: string): { htmlLang: string; bodyFont: string } {
+  const raw = (noteLang?.trim() || uiLang || "en").replace(/[^A-Za-z0-9-]/g, "");
+  const htmlLang = raw || "en";
+  const bodyFont = htmlLang.toLowerCase().startsWith("zh")
+    ? 'system-ui, "PingFang SC", "Microsoft YaHei", sans-serif'
+    : "system-ui, sans-serif";
+  return { htmlLang, bodyFont };
+}
+
 /**
  * Where there is no way to print to a file (phones), write a page that opens in
  * any browser, which can print or save it as a PDF from there.
  */
 async function exportHtml(app: App, file: TFile, text: string, o: PdfOptions, deps: PdfDeps, css: string) {
+  const notice = new Notice(t("正在准备 HTML…"), 0);
   const owner = new Component();
   owner.load();
   const holder = activeDocument.body.createDiv("markdown-preview-view markdown-rendered rk-offscreen");
@@ -604,7 +628,9 @@ async function exportHtml(app: App, file: TFile, text: string, o: PdfOptions, de
     const colors = colorCss(deps.colors());
     const hands = deps.hands?.page() ?? { cls: "", css: "" };
     deps.hands?.noteLang(holder, file.path);
-    const lang = hands.cls ? holder.getAttribute("lang") : null;
+    const holderLang = holder.getAttribute("lang");
+    const lang = hands.cls ? holderLang : null;
+    const { htmlLang, bodyFont } = htmlDocumentMeta(holderLang, language());
     // The language group's variables as the app chose them, not as the page's rules would match the tag.
     const langVars: string[] = [];
     for (let i = 0; lang && i < holder.style.length; i++) {
@@ -615,10 +641,10 @@ async function exportHtml(app: App, file: TFile, text: string, o: PdfOptions, de
     const title = file.basename.replace(/[<&]/g, "");
     const page = [
       "<!doctype html>",
-      '<html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
+      `<html lang="${htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">`,
       `<title>${title}</title>`,
       "<style>",
-      'body { font: 16px/1.7 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; max-width: 760px; margin: 2em auto; padding: 0 1em; color: #222; background: #fff; }',
+      `body { font: 16px/1.7 ${bodyFont}; max-width: 760px; margin: 2em auto; padding: 0 1em; color: #222; background: #fff; }`,
       "pre { background: #f5f5f5; padding: .6em .8em; overflow-x: auto; border-radius: 4px; }",
       "blockquote { border-left: 3px solid #bbb; margin-left: 0; padding-left: 1em; color: #555; }",
       "table { border-collapse: collapse; } td, th { border: 1px solid #ccc; padding: .2em .6em; }",
@@ -638,8 +664,9 @@ async function exportHtml(app: App, file: TFile, text: string, o: PdfOptions, de
     new Notice(t("当前设备无法直接生成 PDF，已保存为网页：{path}。请用浏览器打开，选择「打印 → 存为 PDF」", { path }), 10000);
   } catch (e) {
     console.error(e);
-    new Notice(t("导出失败，详见开发者工具控制台"));
+    new Notice(t("导出 HTML 失败，请重试或检查库存储权限与空间。"));
   } finally {
+    notice.hide();
     holder.remove();
     owner.unload();
   }

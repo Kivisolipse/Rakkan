@@ -53,6 +53,16 @@ export class SuggestModal<T = unknown> extends Modal {
 
 export class FuzzySuggestModal<T = unknown> extends SuggestModal<T> {}
 
+export class EditorSuggest<T = unknown> {
+  app: unknown;
+  constructor(app?: unknown) {
+    this.app = app;
+  }
+  getSuggestions(_ctx: unknown): T[] | Promise<T[]> {
+    return [];
+  }
+}
+
 export class PluginSettingTab {
   constructor(_app?: unknown, _plugin?: unknown) {}
 }

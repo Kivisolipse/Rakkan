@@ -21,6 +21,100 @@ import { aiFontClass, aiFontRef, type HandsSettings } from "./hands";
 export const STYLES = ["color", "gradient", "rainbow", "underline", "none"] as const;
 export type StyleName = (typeof STYLES)[number];
 
+/** Normalize a style token from settings, accepting British `colour` as an alias for `color`. */
+export function normalizeStyle(raw: string): StyleName | null {
+  const token = raw.trim().toLowerCase();
+  if (token === "colour") return "color";
+  return (STYLES as readonly string[]).includes(token) ? (token as StyleName) : null;
+}
+
+/** Deterministic Unicode-safe CSS slug for a custom family label; never empty. */
+export function familySlug(label: string): string {
+  const cleaned = label
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-+|-+$/g, "");
+  if (cleaned) return cleaned;
+  // Punctuation-only label: deterministic non-empty fallback.
+  let h = 2166136261;
+  for (let i = 0; i < label.length; i++) {
+    h ^= label.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `custom-${(h >>> 0).toString(36)}`;
+}
+
+export interface RuleError {
+  line: number;
+  kind: "missing-eq" | "missing-key" | "bad-style" | "missing-label" | "duplicate-prefix";
+  token?: string;
+}
+
+/** Parse `Per-model styles` lines into valid rules plus per-line errors. */
+export function parseModelStyleRules(text: string): { rules: Record<string, StyleName>; errors: RuleError[] } {
+  const rules: Record<string, StyleName> = {};
+  const errors: RuleError[] = [];
+  const rawLines = text.split("\n");
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i].trim();
+    if (!line) continue;
+    const eq = line.indexOf("=");
+    if (eq < 0) {
+      errors.push({ line: i + 1, kind: "missing-eq" });
+      continue;
+    }
+    const key = line.slice(0, eq).trim();
+    const rawStyle = line.slice(eq + 1).trim();
+    if (!key) {
+      errors.push({ line: i + 1, kind: "missing-key" });
+      continue;
+    }
+    const style = normalizeStyle(rawStyle);
+    if (!style) {
+      errors.push({ line: i + 1, kind: "bad-style", token: rawStyle });
+      continue;
+    }
+    rules[key] = style;
+  }
+  return { rules, errors };
+}
+
+/** Parse `Custom family prefixes` lines into valid `ExtraPrefix[]` plus per-line errors. */
+export function parseExtraPrefixRules(text: string): { prefixes: ExtraPrefix[]; errors: RuleError[] } {
+  const prefixes: ExtraPrefix[] = [];
+  const errors: RuleError[] = [];
+  const seen = new Set<string>();
+  const rawLines = text.split("\n");
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i].trim();
+    if (!line) continue;
+    const eq = line.indexOf("=");
+    if (eq < 0) {
+      errors.push({ line: i + 1, kind: "missing-eq" });
+      continue;
+    }
+    const prefix = line.slice(0, eq).trim();
+    const label = line.slice(eq + 1).trim();
+    if (!prefix) {
+      errors.push({ line: i + 1, kind: "missing-key" });
+      continue;
+    }
+    if (!label) {
+      errors.push({ line: i + 1, kind: "missing-label" });
+      continue;
+    }
+    const lower = prefix.toLowerCase();
+    if (seen.has(lower)) {
+      errors.push({ line: i + 1, kind: "duplicate-prefix", token: prefix });
+      continue;
+    }
+    seen.add(lower);
+    prefixes.push({ prefix, family: familySlug(label), label });
+  }
+  return { prefixes, errors };
+}
+
 export interface StyleSettings {
   /** 按模型家族上色; off → every AI uses the generic AI colour. */
   familyColors: boolean;

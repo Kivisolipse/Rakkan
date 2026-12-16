@@ -47,10 +47,21 @@ export function addVaultFont(h: HandsSettings, path: string, info: FontInfo): st
   return info.family;
 }
 
+/** Read a font's metadata, or fall back to `fallbackName` when its name table is unreadable (e.g. `.woff2`). */
+export async function detectFontMetadata(data: ArrayBuffer | null, fallbackName: string): Promise<{ info: FontInfo; usedFallback: boolean }> {
+  const parsed = data && isFont(data) ? await fontInfo(data).catch(() => null) : null;
+  if (parsed) return { info: parsed, usedFallback: false };
+  return { info: { family: fallbackName }, usedFallback: true };
+}
+
 /** What a vault file says about itself, or its name when it says nothing readable. */
 export async function vaultFontInfo(app: App, file: TFile): Promise<FontInfo> {
   const data = await app.vault.readBinary(file).catch(() => null);
-  return (data && isFont(data) && (await fontInfo(data).catch(() => null))) || { family: file.basename };
+  const { info, usedFallback } = await detectFontMetadata(data, file.basename);
+  if (usedFallback) {
+    new Notice(t("未能从「{name}」读取字体名称，已暂用文件名「{family}」；可在下方字体列表中修改。", { name: file.name, family: info.family }), 8000);
+  }
+  return info;
 }
 
 /**
@@ -60,6 +71,7 @@ export async function vaultFontInfo(app: App, file: TFile): Promise<FontInfo> {
 export async function importFonts(app: App, h: HandsSettings, doc: Document): Promise<string[]> {
   const files = await pick(doc);
   const added: string[] = [];
+  const fallbackNames: string[] = [];
   for (const file of files) {
     try {
       const data = await file.arrayBuffer();
@@ -68,7 +80,10 @@ export async function importFonts(app: App, h: HandsSettings, doc: Document): Pr
         continue;
       }
       const path = await place(app, file.name, data);
-      added.push(addVaultFont(h, path, (await fontInfo(data).catch(() => null)) ?? { family: file.name.replace(/\.[^.]+$/, "") }));
+      const stem = file.name.replace(/\.[^.]+$/, "");
+      const { info, usedFallback } = await detectFontMetadata(data, stem);
+      added.push(addVaultFont(h, path, info));
+      if (usedFallback) fallbackNames.push(info.family);
     } catch (e) {
       console.error("Rakkan: a font file could not be imported", file.name, e);
       new Notice(t("无法导入：{name}", { name: file.name }));
@@ -78,5 +93,9 @@ export async function importFonts(app: App, h: HandsSettings, doc: Document): Pr
   const families = [...new Set(added)];
   const names = families.join(t("、"));
   new Notice(families.every(builtinFamily) ? t("已导入：{names}", { names }) : t("已导入：{names}。可在人写、AI、引文的「选择字体」中选用。", { names }));
+  if (fallbackNames.length) {
+    const fb = [...new Set(fallbackNames)].join(t("、"));
+    new Notice(t("部分字体（如 .woff2）无法读取内部名称，已暂用文件名「{names}」；可在下方库字体列表中修改名称。", { names: fb }), 8000);
+  }
   return families;
 }

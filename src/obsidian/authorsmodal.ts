@@ -3,7 +3,7 @@
 // stays the source of truth.
 
 import { Modal, Notice, setIcon, setTooltip, type App } from "obsidian";
-import { addBookAuthor, hueHex, keyFromName, removeBookAuthor, signatureFamily, updateBookAuthor } from "../core";
+import { addBookAuthor, hueHex, isValidKey, keyFromName, removeBookAuthor, signatureFamily, updateBookAuthor } from "../core";
 import type { Author, AuthorKind, ExtraPrefix, KindWords } from "../core";
 import { DEFAULT_COLORS } from "../cm6/colors";
 import { kindLabel } from "./authors";
@@ -11,12 +11,15 @@ import { t } from "../i18n";
 
 const KIND_ICON = { human: "user", ai: "bot", source: "book-open" } as const;
 const KINDS: AuthorKind[] = ["human", "ai", "source"];
-const KEY_OK = /^[^\s[\]@]+$/;
 
 export interface AuthorsHost {
   /** The authors of the book, as last read. */
   authors(): Author[];
   extraPrefixes(): ExtraPrefix[];
+  /** Whether the author book note exists in the vault. */
+  hasBook(): boolean;
+  /** Create the author book note and reload it. */
+  createBook(): Promise<void>;
   /** Rewrite the book note; resolves when the new text is saved and read back. */
   editBook(change: (text: string) => string): Promise<boolean>;
   /** Set or clear an author's colour; `color2` is where a gradient ends, and needs `color`. */
@@ -75,10 +78,13 @@ export class AuthorsModal extends Modal {
         new Notice(t("请先填写名字"));
         return;
       }
-      let k = key.value.trim().replace(/^@/, "") || keyFromName(label);
-      if (!KEY_OK.test(k)) {
+      let k = key.value.trim().replace(/^@+/, "") || keyFromName(label);
+      if (!isValidKey(k)) {
         new Notice(t("名字无法生成 key，请手动填写 key"));
         return;
+      }
+      if (!this.host.hasBook()) {
+        await this.host.createBook();
       }
       const taken = new Set(this.host.authors().map((a) => a.key));
       if (taken.has(k)) {
@@ -105,7 +111,21 @@ export class AuthorsModal extends Modal {
   private renderList() {
     const q = this.query.trim().toLowerCase();
     this.list.empty();
-    const shown = this.host.authors().filter((a) => !q || a.key.toLowerCase().includes(q) || (a.name ?? "").toLowerCase().includes(q));
+    if (!this.host.hasBook()) {
+      const empty = this.list.createDiv({ cls: "rk-authors-empty rk-authors-missing-book" });
+      empty.createEl("p", { text: t("尚未创建署名簿。新建署名簿或直接添加第一位作者时会自动创建。") });
+      const btn = empty.createEl("button", { text: t("新建署名簿"), cls: "mod-cta", attr: { type: "button" } });
+      btn.addEventListener("click", () => {
+        void this.host.createBook().then(() => this.renderList());
+      });
+      return;
+    }
+    const all = this.host.authors();
+    if (!all.length) {
+      this.list.createDiv({ cls: "rk-authors-empty", text: t("署名簿中还没有作者，可在上方添加。") });
+      return;
+    }
+    const shown = all.filter((a) => !q || a.key.toLowerCase().includes(q) || (a.name ?? "").toLowerCase().includes(q));
     if (!shown.length) this.list.createDiv({ cls: "rk-authors-empty", text: t("没有匹配的作者") });
     for (const a of shown) this.renderRow(a);
   }

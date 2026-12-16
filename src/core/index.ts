@@ -12,7 +12,7 @@ export { setOwner, rewriteLine, rewriteLineDetailed, rewriteCodeLine, minimalCha
 export type { Owner, Rewritten, TextChange, Char, Kept } from "./rewrite";
 export { parseAuthor, parseBook, hueOf, hueHex, setBookColor, addBookAuthor, updateBookAuthor, removeBookAuthor, keyFromName, BOOK_TEMPLATE, BOOK_TEMPLATE_EN } from "./authors";
 export type { Author, AuthorKind, KindWords } from "./authors";
-export { quoteText } from "./quote";
+export { quoteText, KEY_RE, isValidKey } from "./quote";
 export type { QuoteOptions } from "./quote";
 export { carryOwners, trimPaste } from "./pasteedits";
 export { escapeMathDelimiters } from "./fixes";

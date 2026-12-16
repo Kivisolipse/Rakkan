@@ -316,12 +316,112 @@ pre.rk-code {
 
 /* ── Status bar and lists ────────────────────────────────────── */
 
+.rk-status {
+  cursor: pointer;
+  border-radius: var(--radius-s);
+}
+.rk-status:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+
 .rk-status-warn {
   color: var(--color-orange, #e67e22);
 }
 
+.rk-diag-modal {
+  width: min(560px, 92vw);
+}
+.rk-diag-modal h3 {
+  margin: 14px 0 6px;
+  font-size: var(--font-ui-medium);
+}
+.rk-breakdown {
+  margin-bottom: 12px;
+}
+.rk-breakdown-bar {
+  display: flex;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--background-modifier-border);
+  margin: 6px 0 10px;
+}
+.rk-breakdown-seg {
+  width: var(--rk-seg-pct, 0%);
+  height: 100%;
+  flex: 0 0 auto;
+}
+.rk-breakdown-seg-human {
+  background: var(--text-muted);
+}
+.rk-breakdown-seg-ai {
+  background: var(--rk-c, var(--interactive-accent));
+}
+.rk-breakdown-seg-quote {
+  background: var(--rk-c-quote, var(--color-orange, #e67e22));
+}
+.rk-breakdown-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rk-breakdown-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-ui-small);
+}
+.rk-breakdown-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.rk-breakdown-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rk-breakdown-value {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.rk-diag-clean,
+.rk-diag-muted {
+  color: var(--text-muted);
+  margin: 6px 0;
+}
+.rk-diagnostics {
+  padding-left: 1.2em;
+  margin: 6px 0;
+}
 .rk-diagnostics li {
-  margin-bottom: 0.3em;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 8px;
+  margin-bottom: 0.45em;
+}
+.rk-diagnostics li a {
+  font-weight: var(--font-semibold);
+}
+.rk-fix {
+  font-size: var(--font-ui-smaller);
+  padding: 2px 8px;
+  height: auto;
+  line-height: 1.4;
+  border-radius: var(--radius-s);
+  cursor: pointer;
+}
+.rk-fix:hover {
+  background: var(--background-modifier-hover);
 }
 
 /* ── Quoted sources ──────────────────────────────────────────── */
@@ -518,20 +618,119 @@ body.rk-print-window.rk-print-preview > .print {
   }
 }
 
-/* The info icon beside a setting's name; its explanation is the tooltip. */
+/* The info button beside a setting's name; toggles a persistent inline note. */
 .rk-hint {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   vertical-align: middle;
-  margin-left: 0.4em;
-  color: var(--text-faint);
-  cursor: help;
+  min-width: 24px;
+  min-height: 24px;
+  margin-left: 0.25em;
+  padding: 2px;
+  border: none;
+  border-radius: var(--radius-s);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  cursor: pointer;
 }
 .rk-hint:hover {
-  color: var(--text-muted);
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+.rk-hint:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+  color: var(--text-normal);
+}
+.rk-hint[aria-expanded="true"] {
+  color: var(--interactive-accent);
 }
 .rk-hint svg {
   width: 14px;
   height: 14px;
+}
+.rk-hint-body {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-left: 2px solid var(--interactive-accent);
+  border-radius: 0 var(--radius-s) var(--radius-s) 0;
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  line-height: 1.5;
+}
+
+/* Inline validation feedback for rule textareas */
+.rk-setting-errors {
+  margin-top: 6px;
+  color: var(--text-error);
+  font-size: var(--font-ui-small);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.rk-setting-error {
+  line-height: 1.4;
+}
+
+/* Model families modal */
+.rk-families-modal {
+  width: min(680px, 92vw);
+}
+.rk-families-intro {
+  margin-top: 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+.rk-families-search {
+  width: 100%;
+  margin-bottom: 10px;
+}
+.rk-families-list {
+  max-height: 50vh;
+  overflow-y: auto;
+  border-top: 1px solid var(--background-modifier-border);
+}
+.rk-families-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.rk-families-head {
+  font-weight: var(--font-medium);
+  min-width: 110px;
+}
+.rk-families-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.rk-color-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.rk-color-label {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+.rk-families-empty {
+  padding: 12px 0;
+  color: var(--text-muted);
+}
+.rk-families-prefixes {
+  margin-top: 12px;
+}
+.rk-families-textarea {
+  width: min(360px, 100%);
+  min-height: 76px;
 }
 
 /* The kind icon (human, AI, source) beside an author's name. */
@@ -552,12 +751,13 @@ body.rk-print-window.rk-print-preview > .print {
 }
 .rk-authors-add {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 12px;
 }
 .rk-authors-add input[type="text"] {
-  flex: 1 1 0;
-  min-width: 0;
+  flex: 1 1 120px;
+  min-width: 120px;
 }
 .rk-authors-search {
   width: 100%;
@@ -569,6 +769,7 @@ body.rk-print-window.rk-print-preview > .print {
 }
 .rk-authors-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 6px 0;
@@ -578,8 +779,8 @@ body.rk-print-window.rk-print-preview > .print {
   margin-left: 0;
 }
 .rk-authors-name {
-  flex: 1 1 0;
-  min-width: 0;
+  flex: 1 1 140px;
+  min-width: 140px;
 }
 .rk-authors-key {
   flex: 0 0 auto;
@@ -595,6 +796,22 @@ body.rk-print-window.rk-print-preview > .print {
 .rk-authors-empty {
   padding: 12px 0;
   color: var(--text-muted);
+}
+.rk-authors-missing-book {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  margin: 6px 0 12px;
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+}
+.rk-authors-missing-book p {
+  margin: 0;
+  flex: 1 1 220px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
 }
 
 /* Removing every marker from the vault, and restoring them */
@@ -678,6 +895,29 @@ body.rk-print-window.rk-print-preview > .print {
 .rk-strip-modal button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+.rk-strip-progress {
+  margin: 8px 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+.rk-strip-summary {
+  margin: 6px 0 12px;
+}
+.rk-strip-confirm {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+}
+.rk-strip-confirm p {
+  margin: 0 0 8px;
+  font-size: var(--font-ui-small);
+}
+.rk-strip-confirm-actions {
+  display: flex;
+  gap: 8px;
 }
 
 /* An author's second colour, where a gradient ends: faint until it is set. */
@@ -767,6 +1007,57 @@ body.rk-print-window.rk-print-preview > .print {
 .rk-hands-warn {
   font-family: var(--font-interface);
 }
+.rk-hands-cell-role {
+  display: none;
+  color: var(--text-muted);
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-smaller);
+  margin-bottom: 2px;
+}
+.rk-hands-vault-missing .setting-item-name {
+  color: var(--text-error);
+}
+.rk-hands-missing-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--radius-s);
+  background: color-mix(in srgb, var(--text-error) 14%, transparent);
+  color: var(--text-error);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-medium);
+  vertical-align: middle;
+}
+
+@media (max-width: 600px) {
+  .rk-hands-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .rk-hands-preview-head {
+    display: none;
+  }
+  .rk-hands-preview-row {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: var(--radius-m);
+    background: var(--background-secondary);
+  }
+  .rk-hands-preview-label {
+    font-weight: var(--font-semibold);
+    color: var(--text-normal);
+  }
+  .rk-hands-cell-role {
+    display: block;
+  }
+  .rk-hands-stack {
+    width: 100%;
+  }
+}
 
 /* ── What's new ──────────────────────────────────────────────── */
 
@@ -775,6 +1066,11 @@ body.rk-print-window.rk-print-preview > .print {
 }
 .rk-news-lead {
   margin-top: 0;
+}
+.rk-news-sub {
+  margin: -4px 0 12px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
 }
 .rk-news-panels {
   display: grid;
@@ -800,6 +1096,10 @@ body.rk-print-window.rk-print-preview > .print {
 }
 .rk-news-warn {
   margin-top: 1em;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--text-warning) 35%, transparent);
+  border-radius: var(--radius-m);
+  background: color-mix(in srgb, var(--text-warning) 10%, transparent);
   color: var(--text-warning);
   font-size: var(--font-ui-small);
 }

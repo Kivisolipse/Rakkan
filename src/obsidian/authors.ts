@@ -11,8 +11,14 @@ import {
   type EditorSuggestContext,
   type EditorSuggestTriggerInfo,
 } from "obsidian";
-import { BOOK_TEMPLATE, BOOK_TEMPLATE_EN, parseBook, type Author, type ExtraPrefix } from "../core";
+import { BOOK_TEMPLATE, BOOK_TEMPLATE_EN, isValidKey, keyFromName, parseBook, type Author, type ExtraPrefix } from "../core";
 import { language, t } from "../i18n";
+
+/** Turn an arbitrary picker query into a valid Rakkan author key, or null when nothing valid remains. */
+export function sanitizePickerKey(query: string): string | null {
+  const sanitized = keyFromName(query.trim().replace(/^@+/, ""));
+  return sanitized && isValidKey(sanitized) ? sanitized : null;
+}
 
 export const kindLabel = (kind: "human" | "ai" | "source"): string => (kind === "ai" ? "AI" : kind === "human" ? t("人") : t("来源"));
 
@@ -88,11 +94,12 @@ export class AuthorPickerModal extends SuggestModal<Author> {
   }
 
   getSuggestions(query: string): Author[] {
-    const q = query.trim().toLowerCase().replace(/^@/, "");
+    const q = query.trim().toLowerCase().replace(/^@+/, "");
     const found = this.source.authors().filter((a) => matches(a, q));
     if (!q && this.noneLabel) found.unshift({ key: "", name: this.noneLabel, kind: "ai" });
-    if (q && !found.some((a) => a.key.toLowerCase() === q)) {
-      found.push({ key: query.trim().replace(/^@/, ""), kind: "human" });
+    const sanitized = sanitizePickerKey(query);
+    if (sanitized && !found.some((a) => a.key.toLowerCase() === sanitized.toLowerCase())) {
+      found.push({ key: sanitized, kind: "human" });
     }
     return found;
   }

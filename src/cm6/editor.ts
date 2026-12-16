@@ -358,7 +358,7 @@ let lastCopy: ClipPayload | null = null;
  * around it keep their owners, on every line the paste touches, and a quote copied whole gets its
  * `[@key]` back. A line that can't be marked (code, a cited blockquote) is pasted as plain text.
  */
-export function pasteWithOwners(view: EditorView, payload: ClipPayload) {
+export function pasteWithOwners(view: EditorView, payload: ClipPayload): { failed: number } {
   const { state } = view;
   const sel = state.selection.main;
   const r = state.field(parseField);
@@ -384,10 +384,12 @@ export function pasteWithOwners(view: EditorView, payload: ClipPayload) {
   const { change, owners: own } = breakQuotes(r, { from: sel.from, to: sel.to, insert }, owners);
   const first = ChangeSet.of([change], state.doc.length);
   const mid = state.update({ changes: first, filter: false }).state;
-  const rewrite = ChangeSet.of(keepOwners(r, mid.field(parseField), change, (i) => own[i]).changes, mid.doc.length);
+  const kept = keepOwners(r, mid.field(parseField), change, (i) => own[i]);
+  const rewrite = ChangeSet.of(kept.changes, mid.doc.length);
   // The end of the paste is a position in the intermediate document.
   const cursor = rewrite.mapPos(change.from + change.insert.length, 1);
   view.dispatch({ changes: first.compose(rewrite), selection: { anchor: cursor }, userEvent: "input.paste", scrollIntoView: true });
+  return { failed: kept.failed.length };
 }
 
 function pasteHandler(e: ClipboardEvent, view: EditorView) {
