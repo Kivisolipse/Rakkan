@@ -341,10 +341,10 @@ async function rakkanLint(args: Record<string, unknown>): Promise<string> {
   return [`${path}: ${issues.length ? `${issues.length} problem${issues.length > 1 ? "s" : ""}` : "no problems"}.`, ...issues, ...shares(r)].join("\n");
 }
 
-const HANDLERS: Record<string, (args: Record<string, unknown>) => Promise<string>> = {
-  rakkan_sign: rakkanSign,
-  rakkan_lint: rakkanLint,
-};
+const HANDLERS = new Map<string, (args: Record<string, unknown>) => Promise<string>>([
+  ["rakkan_sign", rakkanSign],
+  ["rakkan_lint", rakkanLint],
+]);
 
 /** A unified diff of the lines that differ, in hunks with two lines of context. */
 function diff(a: string, b: string): string {
@@ -434,15 +434,18 @@ readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line
     toChild(line);
     return;
   }
-  const handler = msg.method === "tools/call" ? HANDLERS[String(msg.params?.name)] : undefined;
+  const toolName = msg.method === "tools/call" && typeof msg.params?.name === "string" ? msg.params.name : undefined;
+  const handler = toolName ? HANDLERS.get(toolName) : undefined;
   if (handler) {
     const id = msg.id;
     const args = (msg.params?.arguments ?? {}) as Record<string, unknown>;
-    handler(args).then(
-      (text) => toParent(JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } })),
-      (e: unknown) =>
-        toParent(JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }], isError: true } })),
-    );
+    Promise.resolve()
+      .then(() => handler(args))
+      .then(
+        (text) => toParent(JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } })),
+        (e: unknown) =>
+          toParent(JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }], isError: true } })),
+      );
     return;
   }
   if (msg.method === "tools/list") listing.add(idKey(msg.id));
